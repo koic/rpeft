@@ -58,7 +58,8 @@ def generate(config):
                 prompt = config["prompt"]
                 add_special_tokens = True
 
-            inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=add_special_tokens).to(device)
+            input_ids = torch.tensor([_models.encode(tokenizer, prompt, add_special_tokens)], device=device)
+            inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
             with torch.no_grad():
                 output_ids = model.generate(**inputs, **generation_options)
             completion_ids = output_ids[0][inputs["input_ids"].shape[1]:]

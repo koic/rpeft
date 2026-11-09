@@ -5,6 +5,8 @@
 - Chat transcripts for a tokenizer without a chat template close each assistant reply with the tokenizer's EOS, when it has one,
   so a model fine-tuned on them can learn to end its replies instead of generating until `max_new_tokens:`.
   `#chat` and a merged model stop on that EOS even when the model's generation config leaves it out
+- A tokenizer set to append EOS no longer doubles the EOS ending an example or ends a prompt with one; only the special tokens
+  it puts in front, such as BOS, are added
 
 ## 0.5.0 (2026-11-28)
 

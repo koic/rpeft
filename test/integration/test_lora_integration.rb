@@ -529,6 +529,61 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal expected, chat.render(tokenizer, messages, true).to_s
   end
 
+  def test_examples_end_with_a_single_eos_when_the_tokenizer_appends_one
+    tokenizer, data = tokenizer_and_data
+    tokenizer.add_eos_token = true
+    text_path = write_jsonl('text.jsonl', [{text: 'hello'}])
+    completion_path = write_jsonl('completion.jsonl', [{prompt: "Say hi\n", completion: 'hello'}])
+
+    [[text_path, 'text'], [completion_path, 'completion']].each do |path, format|
+      dataset, = data.load_tokenized_dataset(path, tokenizer, 'text', 64, format).to_a
+      ids = dataset[0]['input_ids'].to_a
+
+      assert_equal 1, ids.count(tokenizer.eos_token_id), format
+      assert_equal tokenizer.eos_token_id, dataset[0]['labels'].to_a.last, format
+    end
+  end
+
+  def test_plain_chat_rendering_puts_eos_after_replies_alone_when_the_tokenizer_appends_one
+    tokenizer, data = tokenizer_and_data
+    tokenizer.chat_template = nil
+    tokenizer.add_eos_token = true
+    path = write_jsonl(
+      'chat.jsonl', [
+        {messages: [
+          {role: 'user', content: 'first question'},
+          {role: 'assistant', content: 'first answer'},
+          {role: 'user', content: 'second question'},
+          {role: 'assistant', content: 'second answer'}
+        ]},
+        {messages: [
+          {role: 'user', content: 'a question'},
+          {role: 'assistant', content: 'an answer'},
+          {role: 'user', content: 'a follow-up left unanswered'}
+        ]}
+      ]
+    )
+
+    dataset, = data.load_tokenized_dataset(path, tokenizer, 'text', 128, 'messages').to_a
+
+    assert_equal 2, dataset[0]['input_ids'].to_a.count(tokenizer.eos_token_id)
+    assert_equal 1, dataset[1]['input_ids'].to_a.count(tokenizer.eos_token_id)
+  end
+
+  def test_prompts_do_not_end_with_the_eos_a_tokenizer_appends
+    tokenizer, = tokenizer_and_data
+    models = PyCall.import_module('rpeft_backend._models')
+    prompt = "User: hi\nAssistant:"
+    default_ids = tokenizer.call(prompt)['input_ids'].to_a
+
+    # Without automatic EOS, the tokenizer's own special tokens are kept as they were.
+    assert_equal default_ids, models.encode(tokenizer, prompt, true).to_a
+
+    tokenizer.add_eos_token = true
+
+    refute_equal tokenizer.eos_token_id, models.encode(tokenizer, prompt, true).to_a.last
+  end
+
   def test_messages_examples_refuse_a_template_that_rewrites_earlier_turns
     tokenizer, data = tokenizer_and_data
     tokenizer.chat_template = <<~JINJA.delete("\n")

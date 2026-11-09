@@ -1,7 +1,7 @@
 import json
 import sys
 
-from . import _chat
+from . import _chat, _models
 from ._errors import BackendError, stage
 
 IGNORED = -100
@@ -81,9 +81,7 @@ def _segments(tokenizer, record, dataset_format, fields, train_on_prompt):
 
 def _encode(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos):
     def tokenize(text):
-        return tokenizer(
-            text, truncation=True, max_length=content_length, add_special_tokens=add_special_tokens
-        )["input_ids"]
+        return _models.encode(tokenizer, text, add_special_tokens, max_length=content_length)
 
     # The example is tokenized as a whole, so every token is the one the model sees in the full text.
     # Tokenizing segments one by one would not do: a SentencePiece tokenizer marks the start of each piece
