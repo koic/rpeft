@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Chat transcripts for a tokenizer without a chat template close each assistant reply with the tokenizer's EOS, when it has one,
+  so a model fine-tuned on them can learn to end its replies instead of generating until `max_new_tokens:`.
+  `#chat` and a merged model stop on that EOS even when the model's generation config leaves it out
+
 ## 0.5.0 (2026-11-28)
 
 A base model fine-tuned on a chat dataset now ends its replies instead of running on until `max_new_tokens`.

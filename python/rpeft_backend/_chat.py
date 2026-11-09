@@ -12,8 +12,12 @@ def render(tokenizer, messages, add_generation_prompt=False):
         )
 
     # Tokenizers without a chat template (some base models) still need a deterministic rendering.
+    # A template closes each reply with its own end marker; here the tokenizer's EOS does, when it has one,
+    # so a model trained on this rendering can learn where a reply ends.
+    eos = getattr(tokenizer, "eos_token", None) or ""
     rendered = "\n".join(
-        "%s: %s" % (message["role"], message["content"]) for message in messages
+        "%s: %s%s" % (message["role"], message["content"], eos if message["role"] == "assistant" else "")
+        for message in messages
     )
     if add_generation_prompt:
         rendered += "\nassistant:"
@@ -56,11 +60,12 @@ def segments(tokenizer, messages):
 
 
 def missing_end_of_turn(tokenizer, generation_config):
-    """The special token the chat template ends an assistant turn with, when the model does not stop on it.
+    """The special token an assistant turn ends with, when the model does not stop on it.
 
-    An instruction-tuned model lists that token among its stop tokens. A base model does not, and may never
-    have produced it, so a reply would run on past its end. None when the model stops on it already, or when the
-    turn ends with no special token, as in the plain rendering without a chat template.
+    An instruction-tuned model lists the chat template's end-of-turn token among its stop tokens. A base model
+    does not, and may never have produced it, so a reply would run on past its end. Without a chat template the
+    plain rendering ends a turn with the tokenizer's EOS, which a generation config may leave out too. None when
+    the model stops on the token already, or when the turn ends with no special token.
     """
     token = _end_of_turn(tokenizer)
     if token is None or token in _stop_token_ids(generation_config):
@@ -93,9 +98,6 @@ PROBE_REPLY = "RPEFT probe reply"
 
 
 def _end_of_turn(tokenizer):
-    if not writes_special_tokens(tokenizer):
-        return None
-
     for probe in PROBES:
         try:
             turns = segments(tokenizer, probe + [{"role": "assistant", "content": PROBE_REPLY}])
@@ -120,7 +122,7 @@ def writes_special_tokens(tokenizer):
     """Whether render's output already holds the special tokens, BOS included, that the model expects.
 
     A chat template writes them itself, so tokenizing its output must not add them again; the plain
-    fallback rendering writes none.
+    fallback rendering writes only the EOS closing each reply, so the rest, BOS included, are added.
     """
     return bool(getattr(tokenizer, "chat_template", None))
 

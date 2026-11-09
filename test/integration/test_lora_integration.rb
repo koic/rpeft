@@ -243,7 +243,16 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal IM_END, chat.missing_end_of_turn(tokenizer, base_config)
     assert_equal [IM_END, ENDOFTEXT], chat.eos_token_ids_with_end_of_turn(tokenizer, base_config).to_a
 
+    # Without a chat template, a turn ends with the tokenizer's EOS, so that is what generation must stop on.
     tokenizer.chat_template = nil
+
+    assert_equal IM_END, chat.missing_end_of_turn(tokenizer, base_config)
+
+    tokenizer.eos_token = '<|endoftext|>'
+
+    assert_nil chat.missing_end_of_turn(tokenizer, base_config)
+
+    tokenizer.eos_token = nil
 
     assert_nil chat.missing_end_of_turn(tokenizer, base_config)
   end
@@ -426,7 +435,9 @@ class TestLoRAIntegration < Minitest::Test
     messages = [{'role' => 'user', 'content' => 'a question'}, {'role' => 'assistant', 'content' => 'the answer'}]
     path = write_jsonl('chat.jsonl', [{messages: messages}])
 
-    assert_equal "user: a question\nassistant: the answer", chat.render(tokenizer, messages).to_s
+    rendering = "user: a question\nassistant: the answer#{tokenizer.eos_token}"
+
+    assert_equal rendering, chat.render(tokenizer, messages).to_s
     assert_equal "user: a question\nassistant:", chat.render(tokenizer, messages.first(1), true).to_s
 
     dataset, = data.load_tokenized_dataset(path, tokenizer, 'text', 64, 'messages').to_a
@@ -434,11 +445,88 @@ class TestLoRAIntegration < Minitest::Test
     labels = dataset[0]['labels'].to_a
     prompt_length = tokenizer.call("user: a question\nassistant:")['input_ids'].to_a.size
 
-    # The plain rendering holds no special tokens, so tokenizing it adds the tokenizer's own, a single BOS here.
-    assert_equal tokenizer.call("user: a question\nassistant: the answer")['input_ids'].to_a, ids
+    # The plain rendering writes no BOS, so tokenizing it adds the tokenizer's own, a single BOS here.
+    assert_equal tokenizer.call(rendering)['input_ids'].to_a, ids
     assert_equal [-100] * prompt_length, labels.first(prompt_length)
     refute_empty labels.drop(prompt_length)
     assert_equal ids.drop(prompt_length), labels.drop(prompt_length)
+
+    # Without a template's end marker, the EOS closing the reply is what lets the model learn to stop.
+    assert_equal tokenizer.eos_token_id, labels.last
+    assert_equal 1, ids.count(tokenizer.eos_token_id)
+  end
+
+  def test_plain_chat_rendering_trains_on_the_eos_closing_every_reply
+    tokenizer, data = tokenizer_and_data
+    tokenizer.chat_template = nil
+    eos = tokenizer.eos_token
+    path = write_jsonl(
+      'chat.jsonl', [{messages: [
+        {role: 'user', content: 'first question'},
+        {role: 'assistant', content: 'first answer'},
+        {role: 'user', content: 'second question'},
+        {role: 'assistant', content: 'second answer'}
+      ]}]
+    )
+    first_prompt = "user: first question\nassistant:"
+    first_reply = "#{first_prompt} first answer#{eos}"
+    second_prompt = "#{first_reply}\nuser: second question\nassistant:"
+    first_start, first_end, second_start = [first_prompt, first_reply, second_prompt].map { |text|
+      tokenizer.call(text)['input_ids'].to_a.size
+    }
+
+    dataset, = data.load_tokenized_dataset(path, tokenizer, 'text', 128, 'messages').to_a
+    ids = dataset[0]['input_ids'].to_a
+    labels = dataset[0]['labels'].to_a
+    in_reply = ->(i) { (first_start...first_end).cover?(i) || i >= second_start }
+    expected = ids.each_index.map { |i| in_reply.call(i) ? ids[i] : -100 }
+
+    assert_equal tokenizer.call("#{second_prompt} second answer#{eos}")['input_ids'].to_a, ids
+    assert_equal expected, labels
+    assert_equal 2, labels.count(tokenizer.eos_token_id)
+  end
+
+  def test_chat_stops_on_the_eos_closing_a_plain_reply_when_the_generation_config_leaves_it_out
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'plain-llama')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.chat_template = nil
+    tokenizer.save_pretrained(path)
+    transformers.AutoModelForCausalLM.from_pretrained(TINY_MODEL).save_pretrained(path)
+    model = RPEFT::Model.new(path: path)
+
+    # The tiny model's generation config stops on token 1 alone, while its tokenizer's EOS, closing each plain reply, is 2.
+    assert_equal([[tokenizer.eos_token_id, 1]], eos_token_ids_given_to_generate {
+      model.chat([{role: 'user', content: 'a question'}], max_new_tokens: 2, device: :cpu)
+    })
+  end
+
+  def test_plain_chat_rendering_leaves_replies_open_for_a_tokenizer_without_an_eos
+    tokenizer, = tokenizer_and_data
+    tokenizer.chat_template = nil
+    tokenizer.eos_token = nil
+    chat = PyCall.import_module('rpeft_backend._chat')
+    messages = [{'role' => 'user', 'content' => 'a question'}, {'role' => 'assistant', 'content' => 'the answer'}]
+
+    assert_equal "user: a question\nassistant: the answer", chat.render(tokenizer, messages).to_s
+  end
+
+  def test_plain_chat_rendering_closes_every_reply_but_leaves_the_prompt_open
+    tokenizer, = tokenizer_and_data
+    tokenizer.chat_template = nil
+    chat = PyCall.import_module('rpeft_backend._chat')
+    messages = [
+      {'role' => 'system', 'content' => 'Be brief.'},
+      {'role' => 'user', 'content' => 'first question'},
+      {'role' => 'assistant', 'content' => 'first answer'},
+      {'role' => 'user', 'content' => 'second question'}
+    ]
+
+    expected = "system: Be brief.\nuser: first question\nassistant: first answer#{tokenizer.eos_token}\n" \
+               "user: second question\nassistant:"
+
+    assert_equal expected, chat.render(tokenizer, messages, true).to_s
   end
 
   def test_messages_examples_refuse_a_template_that_rewrites_earlier_turns

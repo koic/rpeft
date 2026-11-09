@@ -28,8 +28,8 @@ def load_tokenized_dataset(
         _check_fields(records, fields)
 
         add_special_tokens = not (dataset_format == "messages" and _chat.writes_special_tokens(tokenizer))
-        # A chat template closes every turn with its own end marker. Plain text has none, so without an EOS
-        # the model never sees where an answer ends and keeps generating until max_new_tokens.
+        # A rendered transcript closes every reply itself when it has an end marker (see _chat.render). Plain text has
+        # none, so without an EOS the model never sees where an answer ends and may keep generating until max_new_tokens.
         eos = tokenizer.eos_token_id if dataset_format != "messages" else None
         content_length = max_length - 1 if eos is not None else max_length
 
