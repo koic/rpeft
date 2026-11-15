@@ -88,6 +88,13 @@ class FakeBackend
     end
   end
 
+  def push_to_hub(config)
+    record(:push_to_hub, config)
+    @responses.fetch(:push_to_hub) do
+      {'url' => "https://huggingface.co/#{config['repo_id']}", 'private' => config['private'], 'commit' => 'abc123'}
+    end
+  end
+
   def generate(config, &on_text)
     record(:generate, config)
     result = @responses.fetch(:generate) {

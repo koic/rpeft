@@ -18,6 +18,7 @@ require_relative 'rpeft/ollama'
 require_relative 'rpeft/lora'
 require_relative 'rpeft/lora/adapter'
 require_relative 'rpeft/lora/progress'
+require_relative 'rpeft/hub'
 require_relative 'rpeft/backend'
 require_relative 'rpeft/diagnosis'
 

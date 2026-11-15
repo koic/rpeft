@@ -75,6 +75,11 @@ module RPEFT
       self
     end
 
+    # Uploads the model to a Hugging Face Hub repository, private unless private: false, and returns its URL.
+    def push_to_hub(repo_id, private: true)
+      Hub.push(path, repo_id, private: private)
+    end
+
     # Writes the model to a single GGUF file for llama.cpp, Ollama, and other local runtimes, and returns its path.
     # chat_template: false leaves out the chat template, for a model fine-tuned on plain text.
     # See GGUF for the quantize: types and how the llama.cpp tools are found.

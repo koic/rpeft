@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+module RPEFT
+  module CLI
+    # @api private
+    class Push < Command
+      REQUIRED_OPTIONS = %i(repo).freeze
+
+      private
+
+      def option_parser(options)
+        OptionParser.new do |o|
+          o.banner = 'Usage: rpeft push (--adapter DIR | --model DIR) --repo USER/NAME [options]'
+          o.on('--adapter DIR', 'LoRA adapter directory to upload') do |v|
+            options[:adapter] = v
+          end
+          o.on('--model DIR', 'Model directory to upload, such as a merged model') do |v|
+            options[:model] = v
+          end
+          o.on('--repo USER/NAME', 'Hugging Face Hub repository to upload to') do |v|
+            options[:repo] = v
+          end
+          o.on('--public', 'Make the repository public (default: private)') do
+            options[:public] = true
+          end
+        end
+      end
+
+      def required_options
+        REQUIRED_OPTIONS
+      end
+
+      def usage_violation(options)
+        'give exactly one of --adapter and --model' unless options.key?(:adapter) ^ options.key?(:model)
+      end
+
+      def execute(options)
+        artifact = options[:adapter] ? LoRA::Adapter.load(options[:adapter]) : Model.new(path: options[:model])
+        private = !options[:public]
+        url = artifact.push_to_hub(options[:repo], private: private)
+
+        @out.puts "Pushed to #{printable(url)} (#{private ? 'private' : 'public'})"
+        0
+      end
+    end
+  end
+end

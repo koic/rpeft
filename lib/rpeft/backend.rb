@@ -15,6 +15,7 @@ module RPEFT
   #   evaluate(config)      -> Hash, yielding each example's answers as a Hash;
   #                            what the block raises ends the evaluation and is raised to the caller
   #   check_dataset(config) -> Hash
+  #   push_to_hub(config)   -> Hash
   #   detect_device(config) -> Hash
   #   chat_format(config)   -> Hash
   #   open_model(config)    -> Hash, with the handle generate_loaded and close_model take

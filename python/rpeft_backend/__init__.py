@@ -129,6 +129,12 @@ def evaluate(config_json, on_example):
     return _dumps(_evaluate.evaluate(json.loads(config_json), on_example))
 
 
+def push_to_hub(config_json):
+    from . import _hub
+
+    return _dumps(_hub.push_to_hub(json.loads(config_json)))
+
+
 def detect_device(config_json="{}"):
     from . import _device
 

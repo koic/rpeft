@@ -15,7 +15,8 @@ module RPEFT
         'training' => TrainingError,
         'adapter_save' => TrainingError,
         'merge' => MergeError,
-        'generation' => GenerationError
+        'generation' => GenerationError,
+        'hub' => HubError
       }.freeze
 
       def self.translate(error, default:)

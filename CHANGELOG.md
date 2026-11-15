@@ -6,6 +6,7 @@
 
 - `adapter.merge` writes a model card (`README.md`) that links the merged model to its base model on the Hugging Face Hub.
   `license:` (`--license` in the CLI) names its license
+- Uploading an adapter or a merged model to the Hugging Face Hub (`push_to_hub`, `rpeft push`), privately unless `private: false` (`--public`) is given
 
 ### Changed
 

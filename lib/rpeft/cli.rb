@@ -11,6 +11,7 @@ require_relative 'cli/evaluate'
 require_relative 'cli/doctor'
 require_relative 'cli/export_gguf'
 require_relative 'cli/export_ollama'
+require_relative 'cli/push'
 
 module RPEFT
   # Command line interface. Commands go through the public Ruby API only,
@@ -27,6 +28,7 @@ module RPEFT
         evaluate       Score a LoRA adapter against its base model on a dataset
         export gguf    Export a model to a GGUF file for llama.cpp and Ollama
         export ollama  Register a model with Ollama, prompted the way it was trained
+        push           Upload an adapter or a model to the Hugging Face Hub
         doctor         Diagnose the Python environment
         version        Print the RPEFT version
         help           Show this message
@@ -56,6 +58,7 @@ module RPEFT
         case command
         when 'lora' then run_lora(rest, out: out, err: err)
         when 'export' then run_export(rest, out: out, err: err)
+        when 'push' then Push.run(rest, out: out, err: err)
         when 'generate' then Generate.run(rest, out: out, err: err)
         when 'chat' then Chat.run(rest, out: out, err: err, input: input)
         when 'evaluate' then Evaluate.run(rest, out: out, err: err)

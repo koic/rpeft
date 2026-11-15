@@ -103,6 +103,11 @@ module RPEFT
         self
       end
 
+      # Uploads the adapter to a Hugging Face Hub repository, private unless private: false, and returns its URL.
+      def push_to_hub(repo_id, private: true)
+        Hub.push(path, repo_id, private: private)
+      end
+
       # Merges the learned update into the base model weights
       # (W = W0 + (alpha / r) B A) and returns the resulting standalone Model.
       # license: is written to the model card; a merged model is under its base model's license.

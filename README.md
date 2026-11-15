@@ -18,6 +18,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Text streamed to a block as it is written, and a model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
+- Uploading an adapter or a merged model to the Hugging Face Hub, privately by default
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
 - Per-epoch checkpoints, and resuming
 - Training progress through a block, and its history in the adapter metadata
@@ -607,6 +608,25 @@ model = adapter.merge(output_dir: './ruby-model', license: 'apache-2.0')
 
 A base model given as a local path is left out of the card, as it names nothing on the Hub and would publish a path of your machine.
 
+`push_to_hub` uploads an adapter or a merged model to a repository, creating it if needed, and returns its URL:
+
+```ruby
+adapter.push_to_hub('your-name/ruby-lora')                 # private
+model.push_to_hub('your-name/ruby-model', private: false)  # public
+```
+
+The repository is private unless `private: false` is given, and a private upload to a repository that already exists and is public is refused.
+Pushing to a repository again replaces its weight files, `config.json` or `adapter_config.json`, which say whether it holds a model or an adapter, and `rpeft_metadata.json`:
+those the upload does not bring are deleted, so that an old one cannot be loaded in place of the new ones. Its other files stay.
+RPEFT never handles your token: log in with `hf auth login`, or set `HF_TOKEN`, and the Hugging Face client finds it.
+An upload publishes what the directory holds, so only a model or an adapter directory is taken, one with a `config.json` or an `adapter_config.json`,
+and a directory holding a link, a hard link, a special file, or a name with control characters is refused, as is one that records a local base model path anywhere in it.
+Hidden files and directories, such as `.env`, `.git`, and the checkpoints of an interrupted run, are left out.
+Everything else in the directory is uploaded, so keep nothing there that is not part of the model.
+These checks run before the upload starts, so push only a directory that no one else can write to meanwhile.
+`rpeft_metadata.json` goes too, with the dataset's file name, the training options, and the time and device of the run.
+What a model learned from its dataset goes with it as well, so check the dataset and the base model's license before making a repository public.
+
 ### Environment check
 
 ```ruby
@@ -639,12 +659,13 @@ Python exceptions never surface raw. They are translated into `RPEFT::Dependency
 For a `LoadedModel`, whose errors must not keep the model in memory, `error.cause` is an `RPEFT::PythonError`, which holds the Python exception as text:
 its `type`, `message`, and `traceback`.
 A failing llama.cpp tool or `ollama create` during an export raises `RPEFT::ExportError` with the end of the tool's output.
+An upload to the Hugging Face Hub that fails raises `RPEFT::HubError`.
 Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before the backend is called.
 
 ## CLI
 
-The CLI covers the core of the lifecycle: training, merging, generation from a prompt, chat, evaluation, and export to GGUF and Ollama.
-Checkpoints are available from the Ruby API only.
+The CLI covers the core of the lifecycle: training, merging, generation from a prompt, chat, evaluation, export to GGUF and Ollama,
+and uploading to the Hugging Face Hub. Checkpoints are available from the Ruby API only.
 
 ```console
 $ rpeft lora train \
@@ -756,6 +777,14 @@ $ rpeft export ollama \
     --model ruby-model \
     --name ruby-model \
     --llama-cpp ~/src/llama.cpp
+```
+
+An adapter or a merged model is uploaded to the Hugging Face Hub with `rpeft push`, privately unless `--public` is given:
+
+```console
+$ rpeft push \
+    --adapter ruby-lora \
+    --repo your-name/ruby-lora
 ```
 
 `rpeft doctor` and `rpeft version` are also available.

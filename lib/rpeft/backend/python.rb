@@ -97,6 +97,10 @@ module RPEFT
         call(:check_dataset, config, default_error: DatasetError)
       end
 
+      def push_to_hub(config)
+        call(:push_to_hub, config, default_error: HubError)
+      end
+
       def detect_device(config = {})
         call(:detect_device, config, default_error: DependencyError)
       end
