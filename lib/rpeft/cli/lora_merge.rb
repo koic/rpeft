@@ -21,6 +21,9 @@ module RPEFT
                'Base model override (defaults to the one recorded in the adapter)') do |v|
             options[:model] = v
           end
+          o.on('--license ID', 'License identifier for the model card, such as apache-2.0') do |v|
+            options[:license] = v
+          end
         end
       end
 
@@ -30,7 +33,7 @@ module RPEFT
 
       def execute(options)
         adapter = LoRA::Adapter.load(options[:adapter], base_model: options[:model])
-        model = adapter.merge(output_dir: options[:output])
+        model = adapter.merge(output_dir: options[:output], license: options[:license])
 
         @out.puts "Merged model saved to #{printable(model.path)}"
         0

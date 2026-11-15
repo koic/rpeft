@@ -105,10 +105,14 @@ module RPEFT
 
       # Merges the learned update into the base model weights
       # (W = W0 + (alpha / r) B A) and returns the resulting standalone Model.
-      def merge(output_dir: nil)
+      # license: is written to the model card; a merged model is under its base model's license.
+      def merge(output_dir: nil, license: nil)
         unless base_model
           raise MergeError, 'base model is unknown; pass base_model: to Adapter.load ' \
                             '(or --model to the CLI)'
+        end
+        unless license.nil? || (license.is_a?(String) && license.match?(/\A[\w.+-]+\z/))
+          raise ConfigurationError, "license must be a license identifier such as \"apache-2.0\", got #{license.inspect}"
         end
 
         output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
@@ -129,6 +133,7 @@ module RPEFT
         merged_base_model = result['base_model'] || base_model
         FileUtils.mkdir_p(model_dir)
         Model.write_metadata(model_dir, base_model: merged_base_model, dataset_format: training_value('dataset_format'))
+        Model.write_model_card(model_dir, base_model: merged_base_model, license: license)
 
         merged = Model.new(path: model_dir, base_model: merged_base_model)
       ensure

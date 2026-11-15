@@ -18,6 +18,12 @@ module RPEFT
       raise ConfigurationError, "#{name} must be a non-empty String or Pathname, got #{value.inspect}"
     end
 
+    # Whether a model name is a Hugging Face Hub id, such as "Qwen/Qwen2.5-Coder-0.5B" or "gpt2", rather than
+    # a path on this machine. A name that is also a local directory is a path, as Transformers reads it.
+    def hub_id?(model)
+      model.is_a?(String) && model.match?(%r|\A[A-Za-z0-9][\w.-]*(/[A-Za-z0-9][\w.-]*)?\z|) && !File.directory?(model)
+    end
+
     # A base model: a Hub id is kept verbatim, while a local directory is made absolute. The model is
     # recorded in the adapter and loaded again later, possibly from another directory, where a relative
     # path would name something else.

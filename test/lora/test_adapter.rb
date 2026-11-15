@@ -182,6 +182,81 @@ class TestLoRAAdapter < RPEFTTest
     assert_equal 'instruction', JSON.parse(File.read(File.join(merged_dir, 'rpeft_metadata.json')))['dataset_format']
   end
 
+  def test_merge_writes_a_model_card_linking_the_base_model
+    merged_dir = File.join(@workdir, 'merged')
+
+    new_adapter.merge(output_dir: merged_dir)
+
+    card = File.read(File.join(merged_dir, 'README.md'))
+
+    assert_match(%r|\A---\nbase_model: "fake/model"\nbase_model_relation: "finetune"\n|, card)
+    assert_includes card, %(library_name: "transformers"\n)
+    assert_includes card, %(tags: ["lora","rpeft"]\n---\n)
+    assert_includes card, "# merged\n"
+    assert_includes card, '[fake/model](https://huggingface.co/fake/model)'
+    refute_includes card, 'license'
+  end
+
+  def test_merge_replaces_a_link_left_at_the_model_card_rather_than_writing_through_it
+    merged_dir = File.join(@workdir, 'merged')
+    new_adapter.merge(output_dir: merged_dir)
+    elsewhere = File.join(@workdir, 'notes.txt')
+    File.write(elsewhere, 'keep me')
+    FileUtils.rm(File.join(merged_dir, 'README.md'))
+    File.symlink(elsewhere, File.join(merged_dir, 'README.md'))
+
+    new_adapter.merge(output_dir: merged_dir)
+
+    assert_equal 'keep me', File.read(elsewhere)
+    refute File.symlink?(File.join(merged_dir, 'README.md'))
+    assert_includes File.read(File.join(merged_dir, 'README.md')), 'base_model'
+  end
+
+  def test_merge_replaces_a_hard_link_left_at_the_model_card_rather_than_writing_into_it
+    merged_dir = File.join(@workdir, 'merged')
+    new_adapter.merge(output_dir: merged_dir)
+    elsewhere = File.join(@workdir, 'notes.txt')
+    File.write(elsewhere, 'keep me')
+    FileUtils.rm(File.join(merged_dir, 'README.md'))
+    File.link(elsewhere, File.join(merged_dir, 'README.md'))
+
+    new_adapter.merge(output_dir: merged_dir)
+
+    assert_equal 'keep me', File.read(elsewhere)
+    assert_includes File.read(File.join(merged_dir, 'README.md')), 'base_model'
+  end
+
+  def test_merge_writes_the_license_it_is_given
+    merged_dir = File.join(@workdir, 'merged')
+
+    new_adapter.merge(output_dir: merged_dir, license: 'apache-2.0')
+
+    assert_includes File.read(File.join(merged_dir, 'README.md')), %(license: "apache-2.0"\n)
+  end
+
+  def test_merge_rejects_a_license_that_is_not_an_identifier
+    error = assert_raises(RPEFT::ConfigurationError) {
+      new_adapter.merge(output_dir: File.join(@workdir, 'merged'), license: "mit\ntags: [x]")
+    }
+
+    assert_match(/license/, error.message)
+    assert_empty @backend.calls
+  end
+
+  def test_merge_keeps_a_local_base_model_path_out_of_the_model_card
+    base = File.join(@workdir, 'base')
+    FileUtils.mkdir_p(base)
+    merged_dir = File.join(@workdir, 'merged')
+
+    RPEFT::LoRA::Adapter.new(path: @adapter_dir, base_model: base).merge(output_dir: merged_dir)
+
+    card = File.read(File.join(merged_dir, 'README.md'))
+
+    refute_includes card, @workdir
+    refute_includes card, 'base_model'
+    assert_includes card, 'its base model'
+  end
+
   def test_merge_refuses_an_output_dir_holding_unrelated_files
     output = File.join(@workdir, 'app')
     FileUtils.mkdir_p(output)

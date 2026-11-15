@@ -74,6 +74,7 @@ class TestLoRAIntegration < Minitest::Test
     assert_path_exists File.join(model.path, 'config.json')
     assert_path_exists File.join(model.path, 'model.safetensors')
     assert_path_exists File.join(model.path, 'tokenizer_config.json')
+    assert_includes File.read(File.join(model.path, 'README.md')), %(base_model: "#{TINY_MODEL}"\n)
     refute_empty JSON.parse(File.read(File.join(model.path, 'config.json')))['model_type']
 
     completion = model.generate('Ruby is', max_new_tokens: 8, device: :cpu)

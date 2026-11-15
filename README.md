@@ -596,6 +596,17 @@ The format is recorded when the adapter is merged. A model merged before RPEFT 0
 The export works next to the model directory, so that disk needs room for the GGUF file, plus a 16-bit copy of the model for `:q6_k`, `:q5_k_m`, and `:q4_k_m`.
 Its files are removed once Ollama has its own copy; `output_dir:` keeps the GGUF file and the Modelfile in a new or empty directory as well.
 
+### Sharing on the Hugging Face Hub
+
+`adapter.merge` writes a model card (`README.md`) into the merged model, with the metadata the Hub uses to link a model to its base model.
+An adapter already carries the one PEFT writes. A merged model is under its base model's license, which RPEFT cannot know, so name it yourself:
+
+```ruby
+model = adapter.merge(output_dir: './ruby-model', license: 'apache-2.0')
+```
+
+A base model given as a local path is left out of the card, as it names nothing on the Hub and would publish a path of your machine.
+
 ### Environment check
 
 ```ruby
@@ -681,6 +692,7 @@ Errors:    none
 With `--eval-dataset`, both datasets are checked, and whether their formats can be used together. With `--eval-split`, it prints how many examples are trained on and held out.
 
 `lora merge` reads the base model from the metadata recorded in the adapter directory; pass `--model` to override it (for example, for adapters produced by plain PEFT).
+`--license` names the license for the model card.
 
 ```console
 $ rpeft generate \

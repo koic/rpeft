@@ -39,6 +39,15 @@ class TestCLILoRAMerge < RPEFTTest
     assert_equal 'meta/base', config['base_model']
   end
 
+  def test_license_option_reaches_the_model_card
+    write_metadata(base_model: 'meta/base')
+
+    status, = run_cli(['lora', 'merge', '--adapter', @adapter_dir, '--output', @merged_dir, '--license', 'apache-2.0'])
+
+    assert_equal 0, status
+    assert_includes File.read(File.join(@merged_dir, 'README.md')), %(license: "apache-2.0"\n)
+  end
+
   def test_model_option_overrides_the_recorded_base_model
     write_metadata(base_model: 'meta/base')
 

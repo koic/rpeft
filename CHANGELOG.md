@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `adapter.merge` writes a model card (`README.md`) that links the merged model to its base model on the Hugging Face Hub.
+  `license:` (`--license` in the CLI) names its license
+
 ### Changed
 
 - Training with Transformers 5.23 or later uses its new name for gradient checkpointing, activation checkpointing, rather than the old one, which
