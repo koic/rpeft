@@ -250,6 +250,9 @@ the ones every chat template understands:
 {"messages":[{"role":"user","content":"How do I reverse an array?"},{"role":"assistant","content":"[1, 2, 3].reverse"}]}
 ```
 
+For an instruction-tuned model, give instruction records as `messages` instead, the instruction and any input as the user's turn and the output as the assistant's:
+the chat template then shapes the prompt in training, in `#chat`, and in any tool that reads the template, such as Ollama after a GGUF export.
+
 In instruction and chat data, the prompt is read as context, but the loss is computed on the answers alone: the `output`, or every assistant turn after the first message with its end-of-turn marker.
 A `text` line has no such boundary, so it is trained on as a whole. Pass `train_on_prompt: true` to compute the loss on every token instead.
 Examples whose answer does not fit within `max_length:` are skipped with a warning, and the number skipped is recorded in the adapter metadata.
