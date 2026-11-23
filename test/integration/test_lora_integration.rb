@@ -15,6 +15,9 @@ require 'test_helper'
 # per-architecture auto-detection, the same path real users hit.
 class TestLoRAIntegration < Minitest::Test
   TINY_MODEL = 'hf-internal-testing/tiny-random-LlamaForCausalLM'
+  TINY_QWEN2 = 'trl-internal-testing/tiny-Qwen2ForCausalLM-2.5'
+  IM_END = 151_645
+  ENDOFTEXT = 151_643
   # The tiny model's own chat template insists on alternating user and assistant turns; this one renders any turns.
   PLAIN_CHAT_TEMPLATE = '{% for m in messages %}{{ m.role }}: {{ m.content }}{{ "\n" }}{% endfor %}' \
                         '{% if add_generation_prompt %}assistant:{% endif %}'
@@ -153,6 +156,109 @@ class TestLoRAIntegration < Minitest::Test
     assert_instance_of String, reply
   end
 
+  def test_lora_train_teaches_a_base_model_the_end_of_turn_token_of_its_chat_template
+    model_path = base_style_qwen2
+
+    adapter = RPEFT::LoRA.train(
+      model: model_path, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+
+    # The tiny model does not tie its output layer to its input embeddings, so both rows are trained.
+    assert_equal({'model.embed_tokens' => [IM_END], 'lm_head' => [IM_END]}, trainable_token_indices(adapter.path))
+    assert_equal([[IM_END, ENDOFTEXT]], eos_token_ids_given_to_generate {
+      adapter.chat([{role: 'user', content: 'What is Ruby?'}], max_new_tokens: 4, device: :cpu)
+    })
+    assert_equal([nil], eos_token_ids_given_to_generate { adapter.generate('Ruby is', max_new_tokens: 4, device: :cpu) })
+
+    model = adapter.merge(output_dir: File.join(@workdir, 'merged'))
+    base, merged = [model_path, model.path].map { |path| PyCall.import_module('transformers').AutoModelForCausalLM.from_pretrained(path) }
+    torch = PyCall.import_module('torch')
+
+    assert_equal [IM_END, ENDOFTEXT], JSON.parse(File.read(File.join(model.path, 'generation_config.json')))['eos_token_id']
+    refute torch.equal(base.get_input_embeddings.weight[IM_END], merged.get_input_embeddings.weight[IM_END])
+    refute torch.equal(base.get_output_embeddings.weight[IM_END], merged.get_output_embeddings.weight[IM_END])
+    assert torch.equal(base.get_output_embeddings.weight[0], merged.get_output_embeddings.weight[0])
+  end
+
+  def test_lora_train_leaves_the_token_row_of_a_lora_target_to_lora
+    adapter = RPEFT::LoRA.train(
+      model: base_style_qwen2, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, target_modules: %w(q_proj lm_head), epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+
+    assert_equal({'model.embed_tokens' => [IM_END]}, trainable_token_indices(adapter.path))
+
+    both = RPEFT::LoRA.train(
+      model: base_style_qwen2, dataset: chat_dataset, output_dir: File.join(@workdir, 'both'),
+      rank: 2, target_modules: %w(q_proj embed_tokens lm_head), epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    model = both.merge(output_dir: File.join(@workdir, 'merged'))
+
+    assert_nil trainable_token_indices(both.path)
+    # LoRA on the output layer can learn the token as well, so the merged model stops on it all the same.
+    assert_equal [IM_END, ENDOFTEXT], JSON.parse(File.read(File.join(model.path, 'generation_config.json')))['eos_token_id']
+  end
+
+  def test_lora_train_puts_the_token_row_on_tied_embeddings_unless_lora_holds_them
+    model_path = base_style_qwen2(tied: true)
+    train = lambda do |name, target_modules|
+      RPEFT::LoRA.train(
+        model: model_path, dataset: chat_dataset, output_dir: File.join(@workdir, name),
+        rank: 2, target_modules: target_modules, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+      )
+    end
+
+    assert_equal [IM_END], trainable_token_indices(train.call('default', nil).path)
+    assert_nil trainable_token_indices(train.call('output', %w(q_proj lm_head)).path)
+    input = train.call('input', %w(q_proj embed_tokens))
+    model = input.merge(output_dir: File.join(@workdir, 'merged'))
+
+    assert_nil trainable_token_indices(input.path)
+    assert_equal [IM_END, ENDOFTEXT], JSON.parse(File.read(File.join(model.path, 'generation_config.json')))['eos_token_id']
+  end
+
+  def test_lora_train_leaves_the_end_of_turn_token_alone_for_a_text_dataset
+    adapter = RPEFT::LoRA.train(
+      model: base_style_qwen2, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, target_modules: %w(q_proj lm_head), epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    model = adapter.merge(output_dir: File.join(@workdir, 'merged'))
+
+    assert_nil trainable_token_indices(adapter.path)
+    # LoRA holds the output layer here too, but nothing taught it the end of a chat turn.
+    assert_equal ENDOFTEXT, JSON.parse(File.read(File.join(model.path, 'generation_config.json')))['eos_token_id']
+  end
+
+  def test_chat_end_of_turn_counts_only_when_the_generation_config_does_not_stop_on_it
+    RPEFT.check
+
+    transformers = PyCall.import_module('transformers')
+    chat = PyCall.import_module('rpeft_backend._chat')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    base_config = transformers.GenerationConfig.new(eos_token_id: ENDOFTEXT)
+
+    assert_nil chat.missing_end_of_turn(tokenizer, transformers.GenerationConfig.from_pretrained(TINY_QWEN2))
+    # generate() stops on the generation config's EOS ids alone, so the tokenizer's EOS being <|im_end|> is not enough.
+    assert_equal IM_END, chat.missing_end_of_turn(tokenizer, base_config)
+    assert_equal [IM_END, ENDOFTEXT], chat.eos_token_ids_with_end_of_turn(tokenizer, base_config).to_a
+
+    tokenizer.chat_template = nil
+
+    assert_nil chat.missing_end_of_turn(tokenizer, base_config)
+  end
+
+  def test_chat_end_of_turn_is_found_in_a_template_that_requires_a_system_turn
+    RPEFT.check
+
+    transformers = PyCall.import_module('transformers')
+    chat = PyCall.import_module('rpeft_backend._chat')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    tokenizer.chat_template = "{% if messages[0].role != 'system' %}{{ raise_exception('a system turn first') }}{% endif %}#{tokenizer.chat_template}"
+
+    assert_equal IM_END, chat.missing_end_of_turn(tokenizer, transformers.GenerationConfig.new(eos_token_id: ENDOFTEXT))
+  end
+
   def test_lora_train_removes_its_checkpoints_once_the_adapter_is_saved
     options = {
       model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
@@ -167,6 +273,18 @@ class TestLoRAIntegration < Minitest::Test
     again = RPEFT::LoRA.train(**options)
 
     assert_path_exists File.join(again.path, 'adapter_model.safetensors')
+  end
+
+  def test_lora_merge_merges_a_peft_adapter_of_another_kind
+    RPEFT.check
+    peft = PyCall.import_module('peft')
+    base = PyCall.import_module('transformers').AutoModelForCausalLM.from_pretrained(TINY_MODEL)
+    path = File.join(@workdir, 'loha')
+    peft.get_peft_model(base, peft.LoHaConfig.new(r: 2, target_modules: %w(q_proj v_proj))).save_pretrained(path)
+
+    model = RPEFT::LoRA::Adapter.load(path, base_model: TINY_MODEL).merge(output_dir: File.join(@workdir, 'merged'))
+
+    assert_path_exists File.join(model.path, 'model.safetensors')
   end
 
   def test_lora_merge_takes_the_tokenizer_from_the_base_model
@@ -460,6 +578,53 @@ class TestLoRAIntegration < Minitest::Test
   end
 
   private
+
+  # The tiny Qwen2 model stops on <|im_end|> as an instruction-tuned model does. This copy stops on <|endoftext|>
+  # alone, as the base Qwen2.5 models do, while its chat template still ends each turn with <|im_end|>.
+  # With tied: true, it ties its output layer to its input embeddings, as the base Qwen2.5 models do.
+  def base_style_qwen2(tied: false)
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, tied ? 'base-style-qwen2-tied' : 'base-style-qwen2')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    tokenizer.eos_token = '<|endoftext|>'
+    tokenizer.save_pretrained(path)
+    model = transformers.AutoModelForCausalLM.from_pretrained(TINY_QWEN2, tie_word_embeddings: tied)
+    model.generation_config.eos_token_id = ENDOFTEXT
+    # The checkpoint holds an output layer of its own, which tie_word_embeddings alone does not replace.
+    PyCall.setattr(model.get_output_embeddings, :weight, model.get_input_embeddings.weight) if tied
+    model.save_pretrained(path)
+    path
+  end
+
+  def chat_dataset
+    write_jsonl('chat.jsonl', [
+                  {messages: [{role: 'user', content: 'What is Ruby?'}, {role: 'assistant', content: 'A language.'}]},
+                  {messages: [{role: 'user', content: 'Who made Ruby?'}, {role: 'assistant', content: 'Matz.'}]}
+                ])
+  end
+
+  def trainable_token_indices(adapter_path)
+    JSON.parse(File.read(File.join(adapter_path, 'adapter_config.json')))['trainable_token_indices']
+  end
+
+  # A model with random weights never writes the end-of-turn token on its own, so whether generation would stop
+  # there is read from what generate() is given.
+  def eos_token_ids_given_to_generate
+    PyCall.exec(<<~PYTHON)
+      import transformers
+      rpeft_test_eos_token_ids = []
+      rpeft_test_generate = transformers.GenerationMixin.generate
+      def rpeft_test_recording_generate(self, *args, **kwargs):
+          rpeft_test_eos_token_ids.append(kwargs.get("eos_token_id"))
+          return rpeft_test_generate(self, *args, **kwargs)
+      transformers.GenerationMixin.generate = rpeft_test_recording_generate
+    PYTHON
+    yield
+    PyCall.eval('rpeft_test_eos_token_ids').to_a.map { |ids| ids&.to_a }
+  ensure
+    PyCall.exec('transformers.GenerationMixin.generate = rpeft_test_generate')
+  end
 
   def tokenizer_and_data
     RPEFT.check

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A base model trained on a chat dataset now learns to end its replies. When the chat template ends a turn with a token the model does not stop on,
+  such as `<|im_end|>` for `Qwen/Qwen2.5-Coder-0.5B`, the adapter also trains that token's embedding (PEFT's `trainable_token_indices`),
+  `#chat` stops on it, and merging adds it to the end-of-sequence tokens in `generation_config.json`. Before, such a model ran on past its answer until `max_new_tokens`
+- The adapter metadata records the format of the training dataset (`training.dataset_format`)
+
 ## 0.4.0 (2026-11-21)
 
 A training run can now be followed from Ruby while it goes and compared with others afterwards. Code that passes no block behaves as in 0.3.0,

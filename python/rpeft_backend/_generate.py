@@ -51,6 +51,9 @@ def generate(config):
             if messages:
                 prompt = _chat.render(tokenizer, messages, add_generation_prompt=True)
                 add_special_tokens = not _chat.writes_special_tokens(tokenizer)
+                eos_token_ids = _chat.eos_token_ids_with_end_of_turn(tokenizer, model.generation_config)
+                if eos_token_ids is not None:
+                    generation_options["eos_token_id"] = eos_token_ids
             else:
                 prompt = config["prompt"]
                 add_special_tokens = True

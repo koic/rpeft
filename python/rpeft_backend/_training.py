@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _data, _device, _models
+from . import _chat, _data, _device, _models
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -32,7 +32,8 @@ def train_lora(config, on_progress=None):
             eval_dataset, eval_skipped = _load_dataset(config, tokenizer, "eval_dataset")
 
         with stage("training"):
-            model, target_modules, param_counts = _apply_lora(model, lora)
+            token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
+            model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype)
             progress = _progress_callback(on_progress) if on_progress is not None else None
             if progress is not None:
@@ -117,7 +118,38 @@ def _load_dataset(config, tokenizer, name):
     )
 
 
-def _apply_lora(model, lora):
+def _token_rows(config, tokenizer, model, target_modules):
+    # A base model trained on messages must learn to write the chat template's end-of-turn token, which it may
+    # never have produced. Qwen2.5-Coder-0.5B trained with LoRA alone still never wrote it, so the token's embedding
+    # rows are trained alongside: the input row and the output row, which PEFT covers on its own when tied.
+    if config.get("dataset_format") != "messages":
+        return None
+
+    token = _chat.missing_end_of_turn(tokenizer, model.generation_config)
+    if token is None:
+        return None
+
+    embeddings = model.get_input_embeddings()
+    output = model.get_output_embeddings()
+    names = {module: name for name, module in model.named_modules()}
+    modules = [module for module in (embeddings, output) if module is not None]
+    # PEFT puts either LoRA or token rows on a module, not both, and a module given to LoRA is adapted already.
+    free = [module for module in modules if not _lora_targets(names[module], target_modules)]
+    if output is None or output.weight is embeddings.weight:
+        # A list puts the rows on the input embeddings and the output layer tied to them alike. With LoRA on either,
+        # the rows are left out: on top of LoRA on a tied output layer, they made the merged model drift further
+        # from the adapter than LoRA alone did.
+        return [token] if len(free) == len(modules) else None
+    return {names[module]: [token] for module in free} or None
+
+
+def _lora_targets(name, target_modules):
+    # As PEFT matches a list of target modules: the whole name, or its last dotted parts. None leaves the choice
+    # to PEFT, whose defaults never include the embeddings or the output layer.
+    return any(name == target or name.endswith("." + target) for target in target_modules or [])
+
+
+def _apply_lora(model, lora, token_rows=None):
     from peft import LoraConfig, TaskType, get_peft_model
 
     lora_config = LoraConfig(
@@ -126,6 +158,7 @@ def _apply_lora(model, lora):
         lora_dropout=lora.get("dropout", 0.05),
         # None lets PEFT pick per-architecture defaults (e.g. q_proj/v_proj).
         target_modules=lora.get("target_modules"),
+        trainable_token_indices=token_rows,
         bias="none",
         task_type=TaskType.CAUSAL_LM,
     )

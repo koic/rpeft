@@ -99,7 +99,10 @@ module RPEFT
         result = RPEFT.backend.merge_lora(
           'adapter_path' => path,
           'output_dir' => merged_dir,
-          'base_model' => base_model
+          'base_model' => base_model,
+          # Tells the backend whether a chat template's end-of-turn token was trained for, where the adapter
+          # itself does not show it. Adapters from plain PEFT have no such record.
+          'dataset_format' => metadata&.dig('training', 'dataset_format')
         )
 
         model_dir = result['model_path'] || merged_dir

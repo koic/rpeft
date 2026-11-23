@@ -335,6 +335,16 @@ class TestLoRATrain < RPEFTTest
     assert_equal @dataset, config['dataset_path']
   end
 
+  def test_records_the_dataset_format_in_the_metadata
+    File.write(@dataset, %({"instruction":"Say hi","output":"hi"}\n))
+
+    adapter = train
+
+    # The user's format, not the completion format instruction records reach the backend in.
+    assert_equal 'instruction', adapter.metadata.dig('training', 'dataset_format')
+    assert_equal 'instruction', RPEFT::LoRA::Adapter.load(adapter.path).metadata.dig('training', 'dataset_format')
+  end
+
   def test_trains_from_an_instruction_dataset
     File.write(@dataset, %({"instruction":"Say hi","output":"hi"}\n))
 

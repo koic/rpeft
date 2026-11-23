@@ -196,7 +196,7 @@ chat_model.chat([
 
 `RPEFT::LoRA::Adapter#chat` does the same with the adapter applied on top of its base model.
 
-Reach for `#chat` when the model understands a chat template: an instruction-tuned model, or one fine-tuned on chat-format data that learned to end its turns (see [Dataset](#dataset)).
+Reach for `#chat` when the model understands a chat template: an instruction-tuned model, or one fine-tuned on chat-format data.
 A base model is a different matter. `Qwen/Qwen2.5-Coder-0.5B`, for instance, ships a chat template but was never instruction-tuned,
 so prompting it in chat form produces poor output while `#generate` with a plain prompt works well.
 The rule behind this also applies to choosing a dataset format: the prompt at inference should look like the text the model was trained on.
@@ -252,9 +252,12 @@ the ones every chat template understands:
 
 For an instruction-tuned model, give instruction records as `messages` instead, the instruction and any input as the user's turn and the output as the assistant's:
 the chat template then shapes the prompt in training, in `#chat`, and in any tool that reads the template, such as Ollama after a GGUF export.
-For a base model whose chat template ends a turn with a token the model never learned, as `<|im_end|>` is for `Qwen/Qwen2.5-Coder-0.5B`, `messages` do not work:
-trained on them, it learns how to answer but not how to end the turn, so it runs on past the answer until `max_new_tokens`.
-Give such a model `text` or instruction records, which end with the tokenizer's end-of-sequence token, one the model already knows.
+A base model may not stop on the token its chat template ends a turn with: `Qwen/Qwen2.5-Coder-0.5B` stops on `<|endoftext|>` alone and never produced `<|im_end|>`,
+and LoRA fine-tuning alone did not change that.
+Trained on `messages`, such a model also learns that token's embedding, through PEFT's `trainable_token_indices`, so that it ends its replies:
+`#chat` stops on the token, and a merged model lists it among the end-of-sequence tokens in its `generation_config.json`, as instruction-tuned models do.
+When `target_modules:` gives the embeddings to LoRA, which PEFT does not combine with `trainable_token_indices`, they are left to LoRA instead.
+To generate with the adapter outside RPEFT, such as through PEFT's `PeftModel`, pass the token in `eos_token_id` too.
 
 In instruction and chat data, the prompt is read as context, but the loss is computed on the answers alone: the `output`, or every assistant turn after the first message with its end-of-turn marker.
 A `text` line has no such boundary, so it is trained on as a whole. Pass `train_on_prompt: true` to compute the loss on every token instead.

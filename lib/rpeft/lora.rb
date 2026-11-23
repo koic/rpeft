@@ -43,6 +43,7 @@ module RPEFT
         resolved_device = Device.resolve(device)
 
         options[:eval_dataset] = evaluation_dataset
+        options[:dataset_format] = training_dataset.format.to_s
         result = run_backend(request_payload(model, training_dataset, adapter_dir, resolved_device, options), on_progress)
 
         build_adapter(
@@ -209,6 +210,7 @@ module RPEFT
           },
           'training' => {
             'dataset' => dataset_name,
+            'dataset_format' => options[:dataset_format],
             'epochs' => options[:epochs],
             'batch_size' => options[:batch_size],
             'learning_rate' => options[:learning_rate],

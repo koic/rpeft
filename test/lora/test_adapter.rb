@@ -145,6 +145,18 @@ class TestLoRAAdapter < RPEFTTest
     assert_equal @adapter_dir, config['adapter_path']
     assert_equal merged_dir, config['output_dir']
     assert_equal 'fake/model', config['base_model']
+    assert_nil config['dataset_format']
+  end
+
+  def test_merge_tells_the_backend_the_dataset_format_the_adapter_was_trained_on
+    adapter = RPEFT::LoRA::Adapter.new(
+      path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => {'dataset_format' => 'messages'}}
+    )
+
+    adapter.merge(output_dir: File.join(@workdir, 'merged'))
+
+    _name, config = @backend.calls.last
+    assert_equal 'messages', config['dataset_format']
   end
 
   def test_merge_marks_the_merged_model_so_a_later_save_can_replace_it

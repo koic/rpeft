@@ -55,6 +55,67 @@ def segments(tokenizer, messages):
     return [(text, trainable) for text, trainable in pairs if text]
 
 
+def missing_end_of_turn(tokenizer, generation_config):
+    """The special token the chat template ends an assistant turn with, when the model does not stop on it.
+
+    An instruction-tuned model lists that token among its stop tokens. A base model does not, and may never
+    have produced it, so a reply would run on past its end. None when the model stops on it already, or when the
+    turn ends with no special token, as in the plain rendering without a chat template.
+    """
+    token = _end_of_turn(tokenizer)
+    if token is None or token in _stop_token_ids(generation_config):
+        return None
+    return token
+
+
+def eos_token_ids_with_end_of_turn(tokenizer, generation_config):
+    """The generation config's EOS ids with the missing end-of-turn token added, or None when none is missing."""
+    token = missing_end_of_turn(tokenizer, generation_config)
+    if token is None:
+        return None
+    # First, as instruction-tuned Qwen models list theirs.
+    return [token] + _stop_token_ids(generation_config)
+
+
+def _stop_token_ids(generation_config):
+    # Only the generation config counts: generate() stops on its EOS ids alone, not on the tokenizer's EOS.
+    configured = getattr(generation_config, "eos_token_id", None)
+    ids = list(configured) if isinstance(configured, (list, tuple)) else [configured]
+    return [token for token in ids if token is not None]
+
+
+# Some templates require a system turn and others refuse one, so the turn end is looked for with and without it.
+PROBES = (
+    [{"role": "user", "content": "RPEFT probe question"}],
+    [{"role": "system", "content": "RPEFT probe system"}, {"role": "user", "content": "RPEFT probe question"}],
+)
+PROBE_REPLY = "RPEFT probe reply"
+
+
+def _end_of_turn(tokenizer):
+    if not writes_special_tokens(tokenizer):
+        return None
+
+    for probe in PROBES:
+        try:
+            turns = segments(tokenizer, probe + [{"role": "assistant", "content": PROBE_REPLY}])
+        except Exception:
+            continue
+
+        written = "".join(text for text, trainable in turns if trainable)
+        if PROBE_REPLY not in written:
+            return None
+
+        after = written[written.index(PROBE_REPLY) + len(PROBE_REPLY) :].lstrip()
+        ids = tokenizer.encode(after, add_special_tokens=False) if after else []
+        if ids and tokenizer.convert_ids_to_tokens(ids[0]) in _control_tokens(tokenizer):
+            return ids[0]
+        return None
+
+    # A template that refuses both probes leaves the turn end unknown, and RPEFT behaves as it would without one.
+    return None
+
+
 def writes_special_tokens(tokenizer):
     """Whether render's output already holds the special tokens, BOS included, that the model expects.
 
