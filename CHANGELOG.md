@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-11-28)
+
+A base model fine-tuned on a chat dataset now ends its replies instead of running on until `max_new_tokens`.
+Training on text or instruction data, or on a model that already stops at the end of a chat turn, such as an instruction-tuned one,
+gives the same adapter weights as in 0.4.0.
 
 - A base model trained on a chat dataset now learns to end its replies. When the chat template ends a turn with a token the model does not stop on,
   such as `<|im_end|>` for `Qwen/Qwen2.5-Coder-0.5B`, the adapter also trains that token's embedding (PEFT's `trainable_token_indices`),
