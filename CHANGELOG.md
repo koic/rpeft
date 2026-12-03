@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (2026-12-03)
+
+Two more kinds of tokenizer now give a model that ends its replies: one without a chat template, and one set to append EOS.
+Training with a tokenizer that has a chat template and appends no EOS, as in the README's example, gives the same adapter weights as in 0.5.0.
 
 - Chat transcripts for a tokenizer without a chat template close each assistant reply with the tokenizer's EOS, when it has one,
   so a model fine-tuned on them can learn to end its replies instead of generating until `max_new_tokens:`.
