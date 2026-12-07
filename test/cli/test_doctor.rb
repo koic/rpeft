@@ -64,6 +64,23 @@ class TestCLIDoctor < RPEFTTest
     restore_env(env)
   end
 
+  def test_reports_the_optional_bitsandbytes_without_affecting_the_status
+    diagnostics = FakeBackend.healthy_diagnostics
+    diagnostics['optional_libraries'] = {'bitsandbytes' => {'installed' => false, 'version' => nil}}
+    RPEFT.backend = FakeBackend.new(responses: {diagnostics: diagnostics})
+
+    status, out, = run_cli(['doctor'])
+
+    assert_equal 0, status
+    assert_includes out, 'bitsandbytes: not installed (optional, for quantization: :nf4)'
+    assert_includes out, 'Status:       OK'
+
+    diagnostics['optional_libraries'] = {'bitsandbytes' => {'installed' => true, 'version' => '0.50.2'}}
+    _status, out, = run_cli(['doctor'])
+
+    assert_includes out, 'bitsandbytes: OK 0.50.2'
+  end
+
   def test_reports_missing_python_packages
     diagnostics = FakeBackend.healthy_diagnostics
     diagnostics['libraries']['peft'] = {'installed' => false, 'version' => nil}

@@ -16,10 +16,12 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
+    # Kept in step with QUANTIZATIONS in python/rpeft_backend/_models.py.
+    QUANTIZATIONS = %i(nf4).freeze
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, output_dir: nil, device: :auto, checkpoints: false, resume: false, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -30,6 +32,7 @@ module RPEFT
           learning_rate: learning_rate,
           max_length: max_length,
           train_on_prompt: train_on_prompt,
+          quantization: quantization,
           checkpoints: checkpoints,
           resume: resume
         }
@@ -91,6 +94,13 @@ module RPEFT
         validate_dropout(options[:dropout])
         validate_target_modules(options[:target_modules])
         validate_train_on_prompt(options[:train_on_prompt])
+        validate_quantization(options[:quantization])
+      end
+
+      def validate_quantization(quantization)
+        return if quantization.nil? || QUANTIZATIONS.include?(quantization)
+
+        raise ConfigurationError, "quantization must be nil or one of #{QUANTIZATIONS.map(&:inspect).join(', ')}, got #{quantization.inspect}"
       end
 
       def validate_train_on_prompt(train_on_prompt)
@@ -152,6 +162,7 @@ module RPEFT
           'batch_size' => options[:batch_size],
           'learning_rate' => options[:learning_rate],
           'train_on_prompt' => options[:train_on_prompt],
+          'quantization' => options[:quantization]&.to_s,
           'logging_steps' => 5,
           'seed' => 42,
           'trust_remote_code' => false,
@@ -216,6 +227,7 @@ module RPEFT
             'learning_rate' => options[:learning_rate],
             'max_length' => options[:max_length],
             'train_on_prompt' => options[:train_on_prompt],
+            'quantization' => result['quantization'],
             'skipped_examples' => result['skipped_examples'],
             'eval_skipped_examples' => result['eval_skipped_examples'],
             'device' => result['device'] || device.to_s,

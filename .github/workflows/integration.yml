@@ -37,6 +37,8 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install transformers peft datasets accelerate
+          # Optional for users, but the quantization tests need it; it loads in 4-bit on CPU too.
+          pip install bitsandbytes
       # The GGUF export test runs llama.cpp's converter, which is not published as a package. Its latest
       # revision is used, like the latest Python packages, so the run also catches converter changes that
       # break the export. The converter imports sentencepiece even for tokenizers that do not use it.

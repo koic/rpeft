@@ -10,6 +10,7 @@ It is an independent project, not affiliated with Hugging Face.
 ## Features
 
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
+- Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes
@@ -47,7 +48,8 @@ The [`rank:` and `alpha:` options](#training-options) of `RPEFT::LoRA.train` are
 - Python 3.10+ with a shared libpython (static Python builds such as pyenv's default do not work; tested with Python 3.12)
 - Ruby and Python built for the same CPU architecture. On Apple Silicon, an x86_64 Ruby running under Rosetta cannot load an arm64 libpython;
   a symbol error such as `_Py_NoneStruct` from `rpeft doctor` usually means this mismatch
-- The Python packages `torch` (2.6 or later), `transformers` (4.56 or later), `peft`, `datasets`, and `accelerate`
+- The Python packages `torch` (2.6 or later), `transformers` (4.56 or later), `peft`, `datasets`, and `accelerate`,
+  and optionally `bitsandbytes` for [training in 4-bit](#training-in-4-bit)
 
 ## Installation
 
@@ -214,11 +216,26 @@ The rule behind this also applies to choosing a dataset format: the prompt at in
 | `learning_rate:`   | `2e-4`  | Learning rate                                                                           |
 | `max_length:`      | `512`   | Max token length per example                                                            |
 | `train_on_prompt:` | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)     |
+| `quantization:`    | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))      |
 | `eval_dataset:`    | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation        |
 | `checkpoints:`     | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends     |
 | `resume:`          | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
 | `output_dir:`      | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one  |
 | `device:`          | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                     |
+
+### Training in 4-bit
+
+`quantization: :nf4` loads the base model in 4-bit NF4 through bitsandbytes and trains LoRA on top of it, as QLoRA does, so a larger model fits in less memory.
+On an NVIDIA T4, with 15 GB of GPU memory to use, `Qwen/Qwen2.5-Coder-7B` trained on the example dataset and answered through its adapter with at most 13 GB of GPU memory.
+It needs the `bitsandbytes` package (`pip install bitsandbytes`), which loads in 4-bit on CUDA, and in version 0.50 on MPS and CPU as well:
+
+```ruby
+adapter = RPEFT::LoRA.train(model: 'Qwen/Qwen2.5-Coder-7B', dataset: 'ruby_answers.jsonl', quantization: :nf4)
+```
+
+The adapter records the quantization, and `#generate` and `#chat` on it load the base model in 4-bit again.
+Merging adds the update to the base weights in their own precision, not to their 4-bit form. It needs system memory for the whole unquantized model, about 15 GB for a 7B model,
+and the merged model may answer a little differently from the adapter, which was trained against the quantized weights.
 
 ### Dataset
 
@@ -358,13 +375,14 @@ transformers: OK 5.15.0
 peft:         OK 0.20.0
 datasets:     OK 5.0.1
 accelerate:   OK 1.14.0
+bitsandbytes: OK 0.50.2
 Device:       mps (CUDA: no, MPS: yes)
 llama.cpp:    OK /Users/you/src/llama.cpp
 Quantizer:    OK /opt/homebrew/bin/llama-quantize
 Status:       OK
 ```
 
-The llama.cpp lines are optional, for GGUF export only, and never affect the status.
+The bitsandbytes line, for training in 4-bit, and the llama.cpp lines, for GGUF export, are optional and never affect the status.
 
 ### Errors
 

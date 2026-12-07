@@ -16,6 +16,7 @@ def generate(config):
             dtype=dtype,
             device=device,
             trust_remote_code=config.get("trust_remote_code", False),
+            quantization=config.get("quantization"),
         )
 
         adapter_path = config.get("adapter_path")

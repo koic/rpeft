@@ -24,7 +24,10 @@ def train_lora(config, on_progress=None):
             dtype=dtype,
             device=device,
             trust_remote_code=config.get("trust_remote_code", False),
+            quantization=config.get("quantization"),
         )
+        # As the model was loaded, which is what generation with the adapter must load it as again.
+        quantization = config.get("quantization") if getattr(model, "is_loaded_in_4bit", False) else None
         dataset, skipped = _load_dataset(config, tokenizer, "dataset")
         eval_dataset = None
         eval_skipped = None
@@ -33,6 +36,12 @@ def train_lora(config, on_progress=None):
 
         with stage("training"):
             token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
+            if quantization:
+                from peft import prepare_model_for_kbit_training
+
+                # Makes the frozen quantized model trainable through LoRA and turns on gradient checkpointing,
+                # which trades recomputation for the activation memory a quantized model is chosen to save.
+                model = prepare_model_for_kbit_training(model)
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype)
             progress = _progress_callback(on_progress) if on_progress is not None else None
@@ -61,6 +70,7 @@ def train_lora(config, on_progress=None):
             config, device, dtype, target_modules, param_counts, metrics, steps, len(dataset), skipped, eval_skipped
         )
         result["history"] = history
+        result["quantization"] = quantization
         return result
     finally:
         model = None

@@ -72,6 +72,25 @@ class TestCLILoRATrain < RPEFTTest
     assert config['train_on_prompt']
   end
 
+  def test_quantization_flag_loads_the_base_model_quantized
+    status, = run_cli(['lora', 'train', '--model', 'fake/model', '--dataset', @dataset,
+                       '--output', File.join(@workdir, 'adapter'), '--device', 'cpu', '--quantization', 'nf4'])
+
+    assert_equal 0, status
+
+    _name, config = @backend.calls.find { |call| call.first == :train_lora }
+    assert_equal 'nf4', config['quantization']
+  end
+
+  def test_quantization_flag_rejects_an_unknown_type
+    status, _out, err = run_cli(['lora', 'train', '--model', 'fake/model', '--dataset', @dataset,
+                                 '--output', File.join(@workdir, 'adapter'), '--quantization', 'int8'])
+
+    assert_equal 2, status
+    assert_match(/quantization/, err)
+    assert_empty @backend.calls
+  end
+
   def test_reports_backend_errors_with_exit_status_one
     RPEFT.backend = FakeBackend.new(error: RPEFT::TrainingError.new('loss exploded'))
 

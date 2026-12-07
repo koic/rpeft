@@ -659,6 +659,63 @@ class TestLoRAIntegration < Minitest::Test
     assert_match(/every example in eval_dataset has/, error.message)
   end
 
+  def test_lora_train_loads_the_base_model_in_4_bit_and_merges_into_16_bit
+    require_bitsandbytes
+    adapter = RPEFT::LoRA.train(
+      model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu, quantization: :nf4
+    )
+
+    assert_equal 'nf4', adapter.metadata.dig('training', 'quantization')
+    assert_path_exists File.join(adapter.path, 'adapter_model.safetensors')
+    assert_instance_of String, adapter.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+
+    model = adapter.merge(output_dir: File.join(@workdir, 'merged'))
+    config = JSON.parse(File.read(File.join(model.path, 'config.json')))
+
+    # Merged into the base weights as they are, not into their 4-bit form.
+    assert_nil config['quantization_config']
+    assert_instance_of String, model.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+  end
+
+  def test_models_load_quantized_only_when_asked
+    require_bitsandbytes
+    models = PyCall.import_module('rpeft_backend._models')
+
+    _tokenizer, quantized = models.load_tokenizer_and_model(TINY_MODEL, 'float32', 'cpu', false, 'nf4').to_a
+    _tokenizer, plain = models.load_tokenizer_and_model(TINY_MODEL, 'float32', 'cpu').to_a
+
+    assert quantized.is_loaded_in_4bit
+    refute PyCall.getattr(plain, :is_loaded_in_4bit, false)
+  end
+
+  def test_lora_train_in_4_bit_still_teaches_a_base_model_the_end_of_its_turns
+    require_bitsandbytes
+    adapter = RPEFT::LoRA.train(
+      model: base_style_qwen2, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu, quantization: :nf4
+    )
+
+    assert_equal({'model.embed_tokens' => [IM_END], 'lm_head' => [IM_END]}, trainable_token_indices(adapter.path))
+  end
+
+  def test_quantization_without_bitsandbytes_names_the_package_to_install
+    RPEFT.check
+    PyCall.exec(<<~PYTHON)
+      import importlib.util
+      rpeft_test_find_spec = importlib.util.find_spec
+      importlib.util.find_spec = lambda name, *args: None if name == "bitsandbytes" else rpeft_test_find_spec(name, *args)
+    PYTHON
+
+    error = assert_raises(RPEFT::DependencyError) {
+      RPEFT::LoRA.train(model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
+                        epochs: 1, device: :cpu, quantization: :nf4)
+    }
+    assert_match(/pip install bitsandbytes/, error.message)
+  ensure
+    PyCall.exec('importlib.util.find_spec = rpeft_test_find_spec')
+  end
+
   def test_lora_train_accepts_an_instruction_dataset
     path = write_jsonl('instructions.jsonl', [
                          {instruction: 'Say hi', output: 'hello'},
@@ -721,6 +778,12 @@ class TestLoRAIntegration < Minitest::Test
   end
 
   private
+
+  # bitsandbytes is optional for users, so a development environment may lack it; CI installs it.
+  def require_bitsandbytes
+    RPEFT.check
+    skip('install bitsandbytes to run the quantization tests') unless PyCall.import_module('importlib.util').find_spec('bitsandbytes')
+  end
 
   # The tiny Qwen2 model stops on <|im_end|> as an instruction-tuned model does. This copy stops on <|endoftext|>
   # alone, as the base Qwen2.5 models do, while its chat template still ends each turn with <|im_end|>.

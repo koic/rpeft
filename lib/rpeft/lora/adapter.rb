@@ -127,6 +127,7 @@ module RPEFT
           model: base_model,
           prompt: prompt,
           adapter_path: path,
+          quantization: quantization,
           max_new_tokens: max_new_tokens,
           device: device,
           temperature: temperature,
@@ -143,6 +144,7 @@ module RPEFT
           model: base_model,
           messages: messages,
           adapter_path: path,
+          quantization: quantization,
           max_new_tokens: max_new_tokens,
           device: device,
           temperature: temperature,
@@ -152,6 +154,12 @@ module RPEFT
       end
 
       private
+
+      # A base model trained in 4-bit is loaded the same way to generate with its adapter: in 16-bit, a model
+      # chosen to fit the device only quantized may not fit at all. Adapters from plain PEFT have no such record.
+      def quantization
+        metadata&.dig('training', 'quantization')
+      end
 
       # An adapter is a delta against specific base weights, so it cannot be applied without knowing which model it belongs to.
       def require_base_model

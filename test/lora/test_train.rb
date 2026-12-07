@@ -376,6 +376,34 @@ class TestLoRATrain < RPEFTTest
     assert adapter.metadata.dig('training', 'train_on_prompt')
   end
 
+  def test_trains_unquantized_by_default
+    adapter = train
+
+    _name, config = @backend.calls.find { |call| call.first == :train_lora }
+
+    assert_nil config['quantization']
+    assert_nil adapter.metadata.dig('training', 'quantization')
+  end
+
+  def test_loads_the_base_model_quantized_when_asked
+    adapter = train(quantization: :nf4)
+
+    _name, config = @backend.calls.find { |call| call.first == :train_lora }
+
+    assert_equal 'nf4', config['quantization']
+    assert_equal 'nf4', adapter.metadata.dig('training', 'quantization')
+    assert_equal 'nf4', RPEFT::LoRA::Adapter.load(adapter.path).metadata.dig('training', 'quantization')
+  end
+
+  def test_rejects_an_unknown_quantization
+    [:int8, 'nf4', true].each do |quantization|
+      error = assert_raises(RPEFT::ConfigurationError) { train(quantization: quantization) }
+
+      assert_match(/quantization must be nil or one of :nf4/, error.message)
+    end
+    assert_empty @backend.calls
+  end
+
   def test_rejects_a_non_boolean_train_on_prompt
     error = assert_raises(RPEFT::ConfigurationError) { train(train_on_prompt: 'yes') }
 

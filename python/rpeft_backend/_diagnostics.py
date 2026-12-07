@@ -4,6 +4,8 @@ import platform
 import sys
 
 LIBRARIES = ("torch", "transformers", "peft", "datasets", "accelerate")
+# Needed only for quantization: "nf4", so missing it leaves the environment usable.
+OPTIONAL_LIBRARIES = ("bitsandbytes",)
 
 
 def diagnostics():
@@ -14,6 +16,7 @@ def diagnostics():
         },
         "backend_version": _backend_version(),
         "libraries": {name: _library_info(name) for name in LIBRARIES},
+        "optional_libraries": {name: _library_info(name) for name in OPTIONAL_LIBRARIES},
         "device": _device_info(),
     }
 

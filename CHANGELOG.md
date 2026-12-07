@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Training on a base model loaded in 4-bit NF4, as QLoRA does, with `quantization: :nf4` (`--quantization nf4` in the CLI),
+  so a larger model fits in less memory. It needs the `bitsandbytes` package, which `rpeft doctor` now reports as optional.
+  The adapter records the quantization (`training.quantization`), and generation with it loads the base model in 4-bit again
+
 ## 0.5.1 (2026-12-03)
 
 Two more kinds of tokenizer now give a model that ends its replies: one without a chat template, and one set to append EOS.

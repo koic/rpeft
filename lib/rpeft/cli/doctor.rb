@@ -24,6 +24,7 @@ module RPEFT
         if backend['ok']
           render_python(report['python'])
           render_libraries(report['libraries'])
+          render_optional_libraries(report['optional_libraries'])
           render_device(report['device'])
         else
           line 'Backend', "NG #{backend['error']}"
@@ -57,6 +58,12 @@ module RPEFT
           else
             line name, "OK #{info['version']}"
           end
+        end
+      end
+
+      def render_optional_libraries(libraries)
+        (libraries || {}).each do |name, info|
+          line name, info['installed'] ? "OK #{info['version']}" : 'not installed (optional, for quantization: :nf4)'
         end
       end
 

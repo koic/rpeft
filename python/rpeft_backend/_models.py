@@ -1,21 +1,53 @@
-from ._errors import stage
+import importlib.util
+
+from ._errors import BackendError, stage
+
+QUANTIZATIONS = ("nf4",)
 
 
-def load_tokenizer_and_model(base_model, dtype, device, trust_remote_code=False):
+def load_tokenizer_and_model(base_model, dtype, device, trust_remote_code=False, quantization=None):
     with stage("model_load"):
         import torch
         from transformers import AutoModelForCausalLM
 
+        options = _quantization_options(quantization, dtype, device)
         tokenizer = load_tokenizer(base_model, trust_remote_code=trust_remote_code)
         model = AutoModelForCausalLM.from_pretrained(
             base_model,
             dtype=getattr(torch, dtype),
             trust_remote_code=trust_remote_code,
+            **options,
         )
-        model = model.to(device)
+        # A quantized model is placed on the device as it loads, and cannot be moved afterwards.
+        if not options:
+            model = model.to(device)
         model.config.pad_token_id = tokenizer.pad_token_id
 
         return tokenizer, model
+
+
+def _quantization_options(quantization, dtype, device):
+    if quantization is None:
+        return {}
+    if quantization not in QUANTIZATIONS:
+        raise BackendError("model_load", "unknown quantization: %s" % quantization)
+    # Only quantized loading needs bitsandbytes, so it is not among the packages every user installs.
+    if importlib.util.find_spec("bitsandbytes") is None:
+        raise BackendError(
+            "dependency", "quantization %s needs the bitsandbytes package: pip install bitsandbytes" % quantization
+        )
+
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    # NF4 with nested quantization of its scales, as QLoRA trains it; the matrix products run in the device's dtype.
+    config = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_use_double_quant=True,
+        bnb_4bit_compute_dtype=getattr(torch, dtype),
+    )
+    return {"quantization_config": config, "device_map": {"": device}}
 
 
 def load_tokenizer(base_model, trust_remote_code=False):

@@ -218,6 +218,27 @@ class TestLoRAAdapter < RPEFTTest
     assert_equal @adapter_dir, config['adapter_path']
   end
 
+  def test_generation_loads_the_base_model_as_the_adapter_was_trained
+    adapter = RPEFT::LoRA::Adapter.new(
+      path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => {'quantization' => 'nf4'}}
+    )
+
+    adapter.generate('User: hi')
+    adapter.chat([{role: 'user', content: 'hi'}])
+
+    quantizations = @backend.calls.filter_map { |name, config| config['quantization'] if name == :generate }
+
+    assert_equal %w(nf4 nf4), quantizations
+  end
+
+  def test_generation_loads_the_base_model_unquantized_without_a_record
+    new_adapter.generate('User: hi')
+
+    _name, config = @backend.calls.last
+
+    refute config.key?('quantization')
+  end
+
   def test_chat_applies_the_adapter_to_the_transcript
     messages = [{role: 'user', content: 'hi'}]
 

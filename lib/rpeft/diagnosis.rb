@@ -27,6 +27,7 @@ module RPEFT
         'backend' => {'ok' => true, 'version' => diagnostics['backend_version']},
         'python' => diagnostics['python'],
         'libraries' => diagnostics['libraries'],
+        'optional_libraries' => diagnostics['optional_libraries'],
         'device' => diagnostics['device'],
         'status' => status_of(diagnostics)
       )

@@ -12,7 +12,7 @@ module RPEFT
   module Generation
     module_function
 
-    def run(model:, prompt: nil, messages: nil, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, adapter_path: nil)
+    def run(model:, prompt: nil, messages: nil, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, adapter_path: nil, quantization: nil)
       # Everything is validated before Device.resolve, which reaches the backend:
       # a bad argument should not cost a Python round trip.
       validate(max_new_tokens, temperature, top_p, seed)
@@ -25,6 +25,7 @@ module RPEFT
         'trust_remote_code' => false
       }.merge(input)
       request['adapter_path'] = adapter_path if adapter_path
+      request['quantization'] = quantization if quantization
       request['temperature'] = temperature if temperature
       request['top_p'] = top_p if top_p
       request['seed'] = seed if seed

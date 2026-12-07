@@ -64,6 +64,7 @@ class FakeBackend
         'trainable_params' => 8192,
         'total_params' => 100_000,
         'history' => HISTORY,
+        'quantization' => config['quantization'],
         'effective_config' => effective_config(config)
       }
     end
