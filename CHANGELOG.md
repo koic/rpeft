@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-08)
+
+A model too large to fine-tune within a GPU's memory may now fit, such as a 7B model on a 16 GB GPU.
+Code that passes no `quantization:` trains and generates as in 0.5.1.
 
 - Training on a base model loaded in 4-bit NF4, as QLoRA does, with `quantization: :nf4` (`--quantization nf4` in the CLI),
   so a larger model fits in less memory. It needs the `bitsandbytes` package, which `rpeft doctor` now reports as optional.
