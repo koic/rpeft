@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-11)
+
+A model trained in 4-bit can now be compared with its base model, and run once merged, on the GPU it was trained on.
+Code that passes no `quantization:` behaves as in 0.6.0, except that a malformed adapter directory no longer fails with a `TypeError`.
 
 - `RPEFT::Model#generate` and `#chat` take `quantization: :nf4` (`--quantization nf4` in `rpeft generate`) to load the model in 4-bit,
   so a base model to compare against or a merged model runs where only its 4-bit form fits. An adapter still loads its base model as recorded
