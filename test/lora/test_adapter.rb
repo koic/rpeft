@@ -231,6 +231,66 @@ class TestLoRAAdapter < RPEFTTest
     assert_equal %w(nf4 nf4), quantizations
   end
 
+  def test_generation_refuses_an_unknown_quantization_recorded_in_the_metadata
+    ['int8', 4, false].each do |value|
+      adapter = RPEFT::LoRA::Adapter.new(
+        path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => {'quantization' => value}}
+      )
+
+      error = assert_raises(RPEFT::ModelLoadError) { adapter.generate('User: hi', device: :cpu) }
+
+      assert_includes error.message, "the adapter metadata of #{@adapter_dir} records an unknown quantization: #{value.inspect}"
+    end
+    assert_empty @backend.calls
+  end
+
+  def test_generation_accepts_the_quantization_as_a_symbol_in_metadata_built_in_ruby
+    adapter = RPEFT::LoRA::Adapter.new(
+      path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => {'quantization' => :nf4}}
+    )
+
+    adapter.generate('User: hi', device: :cpu)
+
+    _name, config = @backend.calls.last
+    assert_equal 'nf4', config['quantization']
+  end
+
+  def test_generation_and_merge_ignore_training_metadata_of_another_shape
+    ['x', [], nil].each do |training|
+      adapter = RPEFT::LoRA::Adapter.new(path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => training})
+
+      adapter.generate('User: hi', device: :cpu)
+      adapter.merge(output_dir: File.join(@workdir, "merged-#{training.class}"))
+    end
+
+    assert(@backend.calls.none? { |_name, config| config['quantization'] || config['dataset_format'] })
+  end
+
+  def test_load_refuses_metadata_that_is_not_a_json_object
+    File.write(File.join(@adapter_dir, 'rpeft_metadata.json'), '["lora_adapter"]')
+
+    error = assert_raises(RPEFT::ModelLoadError) { RPEFT::LoRA::Adapter.load(@adapter_dir) }
+
+    assert_match(/rpeft_metadata\.json does not hold a JSON object/, error.message)
+  end
+
+  def test_load_refuses_a_peft_config_that_is_not_a_json_object
+    File.write(File.join(@adapter_dir, 'adapter_config.json'), '[]')
+
+    error = assert_raises(RPEFT::ModelLoadError) { RPEFT::LoRA::Adapter.load(@adapter_dir) }
+
+    assert_match(/adapter_config\.json does not hold a JSON object/, error.message)
+  end
+
+  def test_load_reads_lora_settings_of_another_shape_as_absent
+    File.write(File.join(@adapter_dir, 'rpeft_metadata.json'), JSON.generate('base_model' => 'meta/base', 'lora' => [8]))
+
+    adapter = RPEFT::LoRA::Adapter.load(@adapter_dir)
+
+    assert_equal 'meta/base', adapter.base_model
+    assert_nil adapter.rank
+  end
+
   def test_generation_loads_the_base_model_unquantized_without_a_record
     new_adapter.generate('User: hi')
 

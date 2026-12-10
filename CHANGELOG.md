@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `RPEFT::Model#generate` and `#chat` take `quantization: :nf4` (`--quantization nf4` in `rpeft generate`) to load the model in 4-bit,
+  so a base model to compare against or a merged model runs where only its 4-bit form fits. An adapter still loads its base model as recorded
+- An adapter directory whose `rpeft_metadata.json` or `adapter_config.json` is not of the shape RPEFT reads now raises `RPEFT::ModelLoadError`,
+  or has those settings read as absent, instead of a `TypeError`. So does an unknown quantization recorded in the adapter metadata
+
 ## 0.6.0 (2026-12-08)
 
 A model too large to fine-tune within a GPU's memory may now fit, such as a 7B model on a 16 GB GPU.

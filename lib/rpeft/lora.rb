@@ -16,8 +16,8 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
-    # Kept in step with QUANTIZATIONS in python/rpeft_backend/_models.py.
-    QUANTIZATIONS = %i(nf4).freeze
+    # Kept for code written against 0.6.0, where the types were defined here.
+    QUANTIZATIONS = Quantization::TYPES
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
@@ -94,13 +94,7 @@ module RPEFT
         validate_dropout(options[:dropout])
         validate_target_modules(options[:target_modules])
         validate_train_on_prompt(options[:train_on_prompt])
-        validate_quantization(options[:quantization])
-      end
-
-      def validate_quantization(quantization)
-        return if quantization.nil? || QUANTIZATIONS.include?(quantization)
-
-        raise ConfigurationError, "quantization must be nil or one of #{QUANTIZATIONS.map(&:inspect).join(', ')}, got #{quantization.inspect}"
+        Quantization.validate(options[:quantization])
       end
 
       def validate_train_on_prompt(train_on_prompt)

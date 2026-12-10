@@ -52,7 +52,7 @@ module RPEFT
           o.on('--train-on-prompt', 'Also train on the prompt of instruction and chat examples') do
             options[:train_on_prompt] = true
           end
-          o.on('--quantization TYPE', LoRA::QUANTIZATIONS.map(&:to_s), 'Load the base model quantized, in nf4 (4-bit, needs bitsandbytes)') do |v|
+          o.on('--quantization TYPE', Quantization::TYPES.map(&:to_s), 'Load the base model quantized, in nf4 (4-bit, needs bitsandbytes)') do |v|
             options[:quantization] = v.to_sym
           end
           o.on('--device DEVICE', DEVICES,

@@ -689,6 +689,14 @@ class TestLoRAIntegration < Minitest::Test
     refute PyCall.getattr(plain, :is_loaded_in_4bit, false)
   end
 
+  def test_model_generates_with_the_model_loaded_in_4_bit
+    require_bitsandbytes
+    model = RPEFT::Model.new(path: TINY_MODEL)
+
+    assert_instance_of String, model.generate('Ruby is', max_new_tokens: 4, device: :cpu, quantization: :nf4)
+    assert_instance_of String, model.chat([{role: 'user', content: 'hi'}], max_new_tokens: 4, device: :cpu, quantization: :nf4)
+  end
+
   def test_lora_train_in_4_bit_still_teaches_a_base_model_the_end_of_its_turns
     require_bitsandbytes
     adapter = RPEFT::LoRA.train(

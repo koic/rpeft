@@ -5,7 +5,7 @@ module RPEFT
     # @api private
     class Generate < Command
       REQUIRED_OPTIONS = %i(prompt).freeze
-      PASSTHROUGH_OPTIONS = %i(max_new_tokens device temperature top_p seed).freeze
+      PASSTHROUGH_OPTIONS = %i(max_new_tokens device temperature top_p seed quantization).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
 
       private
@@ -34,7 +34,13 @@ module RPEFT
           o.on('--seed N', Integer, 'Random seed for sampling') do |v|
             options[:seed] = v
           end
-          o.on('--device DEVICE', DEVICES, 'auto, cuda, mps, or cpu (default: auto)') { |v| options[:device] = v.to_sym }
+          o.on('--device DEVICE', DEVICES, 'auto, cuda, mps, or cpu (default: auto)') do |v|
+            options[:device] = v.to_sym
+          end
+          o.on('--quantization TYPE', Quantization::TYPES.map(&:to_s),
+               'Load the model quantized, in nf4 (4-bit, needs bitsandbytes); not with --adapter') do |v|
+            options[:quantization] = v.to_sym
+          end
         end
       end
 
@@ -43,9 +49,10 @@ module RPEFT
       end
 
       def usage_violation(options)
-        return nil if options[:model] || options[:adapter]
+        return 'missing required option(s): --model or --adapter' unless options[:model] || options[:adapter]
+        return '--quantization cannot be combined with --adapter, which loads its base model as it was trained' if options[:adapter] && options[:quantization]
 
-        'missing required option(s): --model or --adapter'
+        nil
       end
 
       def execute(options)

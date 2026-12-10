@@ -48,8 +48,8 @@ module RPEFT
     end
 
     # Generates a completion for the prompt. Decoding is greedy (and thus deterministic for a given model and prompt)
-    # unless temperature or top_p turns sampling on.
-    def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil)
+    # unless temperature or top_p turns sampling on. quantization: :nf4 loads the model in 4-bit, as LoRA.train does.
+    def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil)
       Generation.run(
         model: path,
         prompt: prompt,
@@ -57,14 +57,15 @@ module RPEFT
         device: device,
         temperature: temperature,
         top_p: top_p,
-        seed: seed
+        seed: seed,
+        quantization: quantization
       )
     end
 
     # Continues a chat transcript and returns the assistant's reply. The transcript is
     # rendered with the model's own chat template, which is what a model fine-tuned on
     # chat-format data expects to see.
-    def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil)
+    def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil)
       Generation.run(
         model: path,
         messages: messages,
@@ -72,7 +73,8 @@ module RPEFT
         device: device,
         temperature: temperature,
         top_p: top_p,
-        seed: seed
+        seed: seed,
+        quantization: quantization
       )
     end
   end

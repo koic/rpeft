@@ -129,6 +129,34 @@ class TestModel < RPEFTTest
     assert_equal 'mps', config['device']
   end
 
+  def test_generate_and_chat_load_the_model_quantized_when_asked
+    model = RPEFT::Model.new(path: @model_dir)
+
+    model.generate('User: hi', device: :cpu, quantization: :nf4)
+    model.chat([{role: 'user', content: 'hi'}], device: :cpu, quantization: :nf4)
+
+    assert_equal(%w(nf4 nf4), @backend.calls.map { |_name, config| config['quantization'] })
+  end
+
+  def test_generate_loads_the_model_unquantized_by_default
+    RPEFT::Model.new(path: @model_dir).generate('User: hi', device: :cpu)
+
+    _name, config = @backend.calls.last
+
+    refute config.key?('quantization')
+  end
+
+  def test_generate_rejects_an_unknown_quantization_before_calling_the_backend
+    model = RPEFT::Model.new(path: @model_dir)
+
+    [:int8, 'nf4'].each do |quantization|
+      error = assert_raises(RPEFT::ConfigurationError) { model.generate('User: hi', quantization: quantization) }
+
+      assert_match(/quantization must be nil or one of :nf4/, error.message)
+    end
+    assert_empty @backend.calls
+  end
+
   def test_generate_rejects_a_non_positive_max_new_tokens
     model = RPEFT::Model.new(path: @model_dir)
 

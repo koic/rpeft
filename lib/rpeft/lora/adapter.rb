@@ -25,9 +25,9 @@ module RPEFT
           peft_file = File.join(dir, PEFT_CONFIG_FILE)
 
           if File.file?(metadata_file)
-            from_metadata(dir, parse_json(metadata_file), base_model)
+            from_metadata(dir, parse_json_object(metadata_file), base_model)
           elsif File.file?(peft_file)
-            from_peft_config(dir, parse_json(peft_file), base_model)
+            from_peft_config(dir, parse_json_object(peft_file), base_model)
           else
             raise ModelLoadError, "#{dir} is not a LoRA adapter directory (no #{METADATA_FILE} or #{PEFT_CONFIG_FILE} found)"
           end
@@ -36,7 +36,7 @@ module RPEFT
         private
 
         def from_metadata(dir, metadata, base_model)
-          lora = metadata['lora'] || {}
+          lora = metadata['lora'].is_a?(Hash) ? metadata['lora'] : {}
           new(
             path: dir,
             base_model: base_model || metadata['base_model'],
@@ -62,8 +62,12 @@ module RPEFT
           )
         end
 
-        def parse_json(file)
-          JSON.parse(File.read(file))
+        # The file may come from anywhere; what is not an object would fail later as a TypeError, past the CLI's error handling.
+        def parse_json_object(file)
+          parsed = JSON.parse(File.read(file))
+          raise ModelLoadError, "#{file} does not hold a JSON object" unless parsed.is_a?(Hash)
+
+          parsed
         rescue JSON::ParserError => e
           raise ModelLoadError, "failed to parse #{file}: #{e.message}"
         end
@@ -102,7 +106,7 @@ module RPEFT
           'base_model' => base_model,
           # Tells the backend whether a chat template's end-of-turn token was trained for, where the adapter
           # itself does not show it. Adapters from plain PEFT have no such record.
-          'dataset_format' => metadata&.dig('training', 'dataset_format')
+          'dataset_format' => training_value('dataset_format')
         )
 
         model_dir = result['model_path'] || merged_dir
@@ -157,8 +161,22 @@ module RPEFT
 
       # A base model trained in 4-bit is loaded the same way to generate with its adapter: in 16-bit, a model
       # chosen to fit the device only quantized may not fit at all. Adapters from plain PEFT have no such record.
+      # Checked before the backend sees it, like a value the caller gives.
       def quantization
-        metadata&.dig('training', 'quantization')
+        value = training_value('quantization')
+        return nil if value.nil?
+
+        # Compared as text: read from JSON it is a String, while metadata built in Ruby may hold the Symbol.
+        type = Quantization::TYPES.find { |known| known.to_s == value.to_s }
+        return type if type
+
+        raise ModelLoadError, "the adapter metadata of #{path} records an unknown quantization: #{value.inspect}"
+      end
+
+      # The metadata may come from anywhere, so a value is read only through the shapes RPEFT writes.
+      def training_value(key)
+        training = metadata.is_a?(Hash) ? metadata['training'] : nil
+        training.is_a?(Hash) ? training[key] : nil
       end
 
       # An adapter is a delta against specific base weights, so it cannot be applied without knowing which model it belongs to.

@@ -92,6 +92,24 @@ class TestCLIGenerate < RPEFTTest
     assert_equal 42, config['seed']
   end
 
+  def test_quantization_flag_loads_the_model_quantized
+    status, = run_cli(['generate', '--model', 'fake/model', '--prompt', 'User: hi', '--device', 'cpu', '--quantization', 'nf4'])
+
+    assert_equal 0, status
+
+    _name, config = @backend.calls.last
+
+    assert_equal 'nf4', config['quantization']
+  end
+
+  def test_quantization_flag_cannot_be_combined_with_an_adapter
+    status, _out, err = run_cli(['generate', '--adapter', @workdir, '--prompt', 'User: hi', '--quantization', 'nf4'])
+
+    assert_equal 2, status
+    assert_includes err, '--quantization cannot be combined with --adapter'
+    assert_empty @backend.calls
+  end
+
   def test_reports_backend_errors_with_exit_status_one
     RPEFT.backend = FakeBackend.new(error: RPEFT::GenerationError.new('generation failed'))
 

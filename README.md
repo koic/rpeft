@@ -168,6 +168,8 @@ different wording on each call. `seed:` makes sampled output reproducible again:
 model.generate(prompt, temperature: 0.7, top_p: 0.9, seed: 42)
 ```
 
+`quantization: :nf4` loads the model in 4-bit, for one that fits only that way (see [Training in 4-bit](#training-in-4-bit)).
+
 `RPEFT::LoRA::Adapter#generate` runs the same generation with the adapter applied on top of its base model, without merging.
 Since an adapter is a few MB against roughly a gigabyte for a merged model, this is the cheap way to try an adapter,
 including one received from someone else:
@@ -236,6 +238,14 @@ adapter = RPEFT::LoRA.train(model: 'Qwen/Qwen2.5-Coder-7B', dataset: 'ruby_answe
 The adapter records the quantization, and `#generate` and `#chat` on it load the base model in 4-bit again.
 Merging adds the update to the base weights in their own precision, not to their 4-bit form. It needs system memory for the whole unquantized model, about 15 GB for a 7B model,
 and the merged model may answer a little differently from the adapter, which was trained against the quantized weights.
+
+A model that fits only in 4-bit, such as the base model to compare against or the merged model, generates in 4-bit with the same option:
+
+```ruby
+RPEFT::Model.new(path: 'Qwen/Qwen2.5-Coder-7B').generate(prompt, quantization: :nf4)
+```
+
+The model on disk stays as it is; only its copy in memory is quantized, and it may answer a little differently than in its own precision.
 
 ### Dataset
 
@@ -420,7 +430,7 @@ $ rpeft generate \
 ```
 
 `--model` also accepts a Hugging Face model id, so the same command shows the base model's output for comparison.
-`--temperature`, `--top-p`, and `--seed` are the CLI equivalents of the sampling options above.
+`--temperature`, `--top-p`, and `--seed` are the CLI equivalents of the sampling options above, and `--quantization nf4` loads the model in 4-bit.
 Passing `--adapter` instead generates with the adapter applied on top of its base model, without merging:
 
 ```console
@@ -428,6 +438,8 @@ $ rpeft generate \
     --adapter ruby-lora \
     --prompt $'User: How do I find the minimum value in an array?\nAssistant:'
 ```
+
+`--quantization` does not go with `--adapter`, which loads its base model as it was trained.
 
 A merged model is exported to GGUF with `rpeft export gguf`, which takes the same choices as `export_gguf`:
 
