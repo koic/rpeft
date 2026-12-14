@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `RPEFT::Model#export_to_ollama` (`rpeft export ollama`) exports a merged model to GGUF and registers it with Ollama,
+  with a Modelfile that prompts it the way it was trained: text passed through, an instruction put under the headings it was trained with,
+  or a chat shaped by the chat template and stopped where a turn ends. A model Ollama already has under the name is replaced only with `replace: true` (`--replace`).
+  `rpeft doctor` reports the `ollama` it finds
+- A merged model records the format of the dataset its adapter was trained on (`dataset_format` in `rpeft_metadata.json`)
 - `RPEFT::LoRA::Adapter.load` refuses a `rpeft_metadata.json` or `adapter_config.json` larger than 256 MB with `RPEFT::ModelLoadError`
   instead of reading it into memory
 - Log messages of Transformers and PEFT, and Python warnings, show control characters, such as `\x1B`, as the CLI does, instead of printing them.

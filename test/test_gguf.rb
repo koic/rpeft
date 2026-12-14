@@ -592,6 +592,43 @@ class TestGGUF < RPEFTTest
     assert_nil tools['converter']
   end
 
+  def test_a_failed_copy_leaves_a_file_another_process_put_in_its_place
+    staged = File.join(@workdir, 'staged')
+    File.write(staged, 'GGUF')
+    output = File.join(@workdir, 'published')
+    replaced = lambda do |*|
+      File.delete(output)
+      File.write(output, 'theirs')
+      raise Errno::ENOSPC
+    end
+
+    File.stub(:link, ->(*) { raise Errno::EXDEV }) do
+      IO.stub(:copy_stream, replaced) do
+        assert_raises(Errno::ENOSPC) { RPEFT::GGUF.publish(staged, output) }
+      end
+    end
+
+    assert_equal 'theirs', File.read(output)
+  end
+
+  def test_publishes_by_copying_where_a_hard_link_is_not_possible
+    staged = File.join(@workdir, 'staged')
+    File.write(staged, 'GGUF')
+
+    [Errno::EPERM, Errno::EXDEV].each_with_index do |error, index|
+      output = File.join(@workdir, "published-#{index}")
+
+      File.stub(:link, ->(*) { raise error }) do
+        RPEFT::GGUF.publish(staged, output)
+      end
+
+      assert_equal 'GGUF', File.read(output)
+      File.stub(:link, ->(*) { raise error }) do
+        assert_raises(RPEFT::ConfigurationError) { RPEFT::GGUF.publish(staged, output) }
+      end
+    end
+  end
+
   private
 
   def export(model: @model_dir, output: @output, **options)

@@ -118,6 +118,24 @@ def _end_of_turn(tokenizer):
     return None
 
 
+def chat_format(config):
+    """Whether the model's tokenizer has a chat template, and the token that ends an assistant turn in it.
+
+    Only the tokenizer is loaded: this serves a runtime such as Ollama, which renders the chat itself and needs
+    to know where a reply ends.
+    """
+    from . import _models
+    from ._errors import stage
+
+    with stage("model_load"):
+        tokenizer = _models.load_tokenizer(config["model"])
+        token = _end_of_turn(tokenizer) if getattr(tokenizer, "chat_template", None) else None
+        return {
+            "chat_template": bool(getattr(tokenizer, "chat_template", None)),
+            "end_of_turn": tokenizer.convert_ids_to_tokens(token) if token is not None else None,
+        }
+
+
 def writes_special_tokens(tokenizer):
     """Whether render's output already holds the special tokens, BOS included, that the model expects.
 

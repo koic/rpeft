@@ -107,6 +107,10 @@ module RPEFT
         call(:detect_device, config, default_error: DependencyError)
       end
 
+      def chat_format(config)
+        call(:chat_format, config, default_error: ExportError)
+      end
+
       def diagnostics
         call(:diagnostics, nil, default_error: DependencyError)
       end

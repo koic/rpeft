@@ -257,6 +257,19 @@ class TestLoRAIntegration < Minitest::Test
     assert_nil chat.missing_end_of_turn(tokenizer, base_config)
   end
 
+  def test_chat_format_names_the_token_that_ends_a_turn_for_ollama
+    RPEFT.check
+    path = File.join(@workdir, 'plain-qwen2')
+    tokenizer = PyCall.import_module('transformers').AutoTokenizer.from_pretrained(TINY_QWEN2)
+    tokenizer.save_pretrained(File.join(@workdir, 'qwen2'))
+    tokenizer.chat_template = nil
+    tokenizer.save_pretrained(path)
+    backend = RPEFT::Backend.default
+
+    assert_equal({'chat_template' => true, 'end_of_turn' => '<|im_end|>'}, backend.chat_format('model' => File.join(@workdir, 'qwen2')))
+    assert_equal({'chat_template' => false, 'end_of_turn' => nil}, backend.chat_format('model' => path))
+  end
+
   def test_chat_end_of_turn_is_found_in_a_template_that_requires_a_system_turn
     RPEFT.check
 
@@ -739,7 +752,8 @@ class TestLoRAIntegration < Minitest::Test
     {
       generate: -> { RPEFT::Model.new(path: path).generate('hi', max_new_tokens: 1, device: :cpu) },
       train: -> { RPEFT::LoRA.train(model: path, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), epochs: 1, device: :cpu) },
-      merge: -> { adapter.merge(output_dir: File.join(@workdir, 'merged')) }
+      merge: -> { adapter.merge(output_dir: File.join(@workdir, 'merged')) },
+      chat_format: -> { RPEFT::Backend.default.chat_format('model' => path) }
     }.each do |name, call|
       printed = capture_subprocess_io {
         begin

@@ -89,6 +89,14 @@ def detect_device(config_json="{}"):
     return _dumps(_device.resolve_device(config.get("device")))
 
 
+def chat_format(config_json):
+    from . import _chat, _versions
+
+    _versions.require_minimums()
+
+    return _dumps(_chat.chat_format(json.loads(config_json)))
+
+
 def diagnostics():
     from . import _diagnostics
 

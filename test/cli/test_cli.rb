@@ -15,6 +15,7 @@ class TestCLI < RPEFTTest
 
     assert_equal 0, status
     assert_includes out, 'Usage: rpeft'
+    assert_includes out, 'export ollama'
   end
 
   def test_prints_the_version

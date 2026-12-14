@@ -43,22 +43,21 @@ Training reports `trainable params: 540,672 || all params: 494,573,440 || traina
 ## Running the model in Ollama
 
 The merged model can go on to run in [Ollama](https://ollama.com), with no Python involved. This step is optional and needs a llama.cpp checkout,
-as described in [Exporting to GGUF](../README.md#exporting-to-gguf). Export the model to a GGUF file:
+as described in [Exporting to GGUF](../README.md#exporting-to-gguf). Register the model with Ollama:
 
 ```console
-$ bundle exec rpeft export gguf \
+$ bundle exec rpeft export ollama \
     --model examples/ruby-model \
-    --output examples/ruby-model.gguf \
-    --no-chat-template \
+    --name ruby-model \
     --llama-cpp ~/src/llama.cpp
-GGUF saved to /path/to/examples/ruby-model.gguf
+Registered with Ollama as ruby-model
+Prompt it as in its training data: ollama run ruby-model 'PROMPT'
 ```
 
-`ruby_answers.jsonl` is plain text, so the model expects its prompt as it was in training. `--no-chat-template` keeps Ollama from wrapping the prompt in the base model's chat template,
-and `Modelfile` passes the prompt through as is. Register the file with Ollama and ask the same question:
+`ruby_answers.jsonl` is plain text, so the model expects its prompt as it was in training, and the export passes the prompt through as is
+rather than wrapping it in the base model's chat template ([Running in Ollama](../README.md#running-in-ollama) covers the other dataset formats). Ask the same question:
 
 ```console
-$ ollama create ruby-model -f examples/Modelfile
 $ ollama run ruby-model $'User: How do I find the minimum value in an array?\nAssistant:'
  [1, 2, 3].min
 # => 1
@@ -72,7 +71,5 @@ Ollama samples by default, so the array in the answer varies from run to run, wh
 - `ruby_answers.jsonl` holds 40 programming questions, each answered with Ruby code only. Why its effect is easy to see is explained in the [Dataset section](../README.md#dataset).
 - `ruby-lora/` is the trained adapter: its weights in `adapter_model.safetensors`, about 2 MB, plus its configuration and metadata.
 - `ruby-model/` is the merged model, about 1 GB, which runs without the adapter.
-- `Modelfile` tells Ollama to load `ruby-model.gguf` and to pass prompts through unchanged.
-- `ruby-model.gguf` is the exported model, about 530 MB at the default Q8_0.
 
-`ruby-lora/` and `ruby-model/` are created by the script, `ruby-model.gguf` by the export, and all three are ignored by git.
+`ruby-lora/` and `ruby-model/` are created by the script and ignored by git. The export to Ollama leaves no file here: Ollama keeps its own copy of the model.

@@ -44,15 +44,10 @@ module RPEFT
       end
 
       def export(model_dir, output, quantize: :q8_0, chat_template: true, llama_cpp: nil, llama_quantize: nil)
-        type = quantize_type(quantize)
-        raise ConfigurationError, "chat_template must be true or false, got #{chat_template.inspect}" unless [true, false].include?(chat_template)
-
-        model_dir = model_directory(model_dir)
+        type, model_dir, converter, quantizer, editor = check(
+          model_dir, quantize: quantize, chat_template: chat_template, llama_cpp: llama_cpp, llama_quantize: llama_quantize
+        )
         output = output_path(output)
-        llama_cpp_dir = llama_cpp_directory(llama_cpp)
-        converter = converter_path(llama_cpp_dir)
-        quantizer = quantizer_path(llama_quantize, llama_cpp_dir) if QUANTIZED.key?(type)
-        editor = metadata_editor_path(llama_cpp_dir) unless chat_template
 
         # The tools write into a directory of their own next to the output, under fixed names: the converter
         # expands placeholders such as {ftype} in the name it is given, so it never sees the caller's name.
@@ -92,6 +87,54 @@ module RPEFT
           'converter' => converter && File.file?(converter) ? converter : nil,
           'quantizer' => find_quantizer(dir, env)
         }
+      end
+
+      # @api private
+      #
+      # Checks everything export needs before any tool runs: the type, the model directory, and the tools.
+      # Ollama runs it before its own slower steps, so a mistake there fails as fast as it does here.
+      # Returns the type, the expanded model directory, and the converter, quantizer, and metadata editor to use.
+      def check(model_dir, quantize:, chat_template:, llama_cpp:, llama_quantize:)
+        type = quantize_type(quantize)
+        raise ConfigurationError, "chat_template must be true or false, got #{chat_template.inspect}" unless [true, false].include?(chat_template)
+
+        model_dir = model_directory(model_dir)
+        llama_cpp_dir = llama_cpp_directory(llama_cpp)
+        converter = converter_path(llama_cpp_dir)
+        quantizer = quantizer_path(llama_quantize, llama_cpp_dir) if QUANTIZED.key?(type)
+        editor = metadata_editor_path(llama_cpp_dir) unless chat_template
+
+        [type, model_dir, converter, quantizer, editor]
+      end
+
+      # @api private
+      #
+      # Runs an external tool through the runner, raising ExportError with the end of its output if it fails.
+      # Ollama registers models through the same runner, so tests replace both at once.
+      def run(argv, name, env = {})
+        begin
+          output, success = runner.call(argv, env)
+        rescue SystemCallError => e
+          raise DependencyError, "could not run #{name} (#{argv.first}): #{e.message}"
+        end
+
+        return if success
+
+        tail = output.to_s.lines.last(20).join
+
+        raise ExportError, "#{name} failed:\n#{tail}"
+      end
+
+      # @api private
+      #
+      # A hard link puts the file at the output in one step and fails if anything is there by now, so a file
+      # another process created since output_path checked is neither replaced nor removed.
+      def publish(staged, output)
+        File.link(staged, output)
+      rescue Errno::EEXIST
+        raise ConfigurationError, "output #{output} already exists; remove it or choose another path"
+      rescue Errno::EPERM, Errno::ENOTSUP, Errno::EOPNOTSUPP, Errno::EXDEV
+        copy_exclusively(staged, output)
       end
 
       private
@@ -295,19 +338,6 @@ module RPEFT
         }
       end
 
-      def run(argv, name, env = {})
-        begin
-          output, success = runner.call(argv, env)
-        rescue SystemCallError => e
-          raise DependencyError, "could not run #{name} (#{argv.first}): #{e.message}"
-        end
-        return if success
-
-        tail = output.to_s.lines.last(20).join
-
-        raise ExportError, "#{name} failed:\n#{tail}"
-      end
-
       # The converter runs in its own process with the interpreter RPEFT uses, so it sees the same packages
       # without loading torch a second time into this process through PyCall.
       def python
@@ -322,31 +352,30 @@ module RPEFT
         raise ExportError, "#{name} did not write a GGUF file" unless header == MAGIC
       end
 
-      # A hard link puts the file at the output in one step and fails if anything is there by now, so a file
-      # another process created since output_path checked is neither replaced nor removed.
-      def publish(staged, output)
-        File.link(staged, output)
-      rescue Errno::EEXIST
-        raise ConfigurationError, "output #{output} already exists; remove it or choose another path"
-      rescue Errno::EPERM, Errno::ENOTSUP, Errno::EOPNOTSUPP
-        copy_exclusively(staged, output)
-      end
-
-      # Some file systems, such as exFAT, have no hard links. Creating the output exclusively keeps the same
-      # guarantee at the cost of a copy, and a file this creates is the only one a failed copy removes.
+      # Some file systems, such as exFAT, have no hard links, and none link across disks. Creating the output
+      # exclusively keeps the same guarantee at the cost of a copy, whose remains are removed if it fails.
       def copy_exclusively(staged, output)
-        created = false
+        created = nil
 
         File.open(output, File::WRONLY | File::CREAT | File::EXCL | File::BINARY) do |file|
-          created = true
+          created = file.stat
 
           IO.copy_stream(staged, file)
         end
       rescue Errno::EEXIST
         raise ConfigurationError, "output #{output} already exists; remove it or choose another path"
       rescue StandardError
-        File.delete(output) if created
+        remove_if_same(output, created) if created
         raise
+      end
+
+      # Another process may have put a file of its own at the path during the copy. One put there between this check
+      # and the deletion would still go, as no system call deletes a file by its identity.
+      def remove_if_same(path, created)
+        current = File.lstat(path)
+        File.delete(path) if current.dev == created.dev && current.ino == created.ino
+      rescue Errno::ENOENT
+        nil
       end
     end
   end

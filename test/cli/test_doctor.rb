@@ -23,6 +23,24 @@ class TestCLIDoctor < RPEFTTest
     assert_equal 0, status
     assert_includes out, 'llama.cpp:    not configured (optional, set LLAMA_CPP_DIR for GGUF export)'
     assert_includes out, 'Quantizer:    no llama-quantize'
+    assert_includes out, 'Ollama:       no ollama (optional, for export_to_ollama)'
+  ensure
+    restore_env(env)
+  end
+
+  def test_reports_the_ollama_it_finds_on_path
+    env = save_env('PATH')
+    Dir.mktmpdir('rpeft_test') do |dir|
+      ollama = File.join(dir, 'ollama')
+      File.write(ollama, "#!/bin/sh\n")
+      File.chmod(0o755, ollama)
+      ENV['PATH'] = dir
+
+      status, out, = run_cli(['doctor'])
+
+      assert_equal 0, status
+      assert_includes out, "Ollama:       OK #{ollama}"
+    end
   ensure
     restore_env(env)
   end

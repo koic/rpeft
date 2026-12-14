@@ -93,6 +93,11 @@ class FakeBackend
     end
   end
 
+  def chat_format(config)
+    record(:chat_format, config)
+    @responses.fetch(:chat_format) { {'chat_template' => true, 'end_of_turn' => '<|im_end|>'} }
+  end
+
   def detect_device(config = {})
     record(:detect_device, config)
     @responses.fetch(:detect_device) do

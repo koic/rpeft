@@ -7,6 +7,7 @@ require_relative 'cli/lora_merge'
 require_relative 'cli/generate'
 require_relative 'cli/doctor'
 require_relative 'cli/export_gguf'
+require_relative 'cli/export_ollama'
 
 module RPEFT
   # Command line interface. Commands go through the public Ruby API only,
@@ -16,13 +17,14 @@ module RPEFT
       Usage: rpeft <command> [options]
 
       Commands:
-        lora train   Fine-tune a base model with LoRA
-        lora merge   Merge a LoRA adapter into its base model
-        generate     Generate text from a base or fine-tuned model
-        export gguf  Export a model to a GGUF file for llama.cpp and Ollama
-        doctor       Diagnose the Python environment
-        version      Print the RPEFT version
-        help         Show this message
+        lora train     Fine-tune a base model with LoRA
+        lora merge     Merge a LoRA adapter into its base model
+        generate       Generate text from a base or fine-tuned model
+        export gguf    Export a model to a GGUF file for llama.cpp and Ollama
+        export ollama  Register a model with Ollama, prompted the way it was trained
+        doctor         Diagnose the Python environment
+        version        Print the RPEFT version
+        help           Show this message
 
       Run `rpeft <command> --help` for command options.
     USAGE
@@ -40,6 +42,7 @@ module RPEFT
 
       Formats:
         gguf    Export a model to a GGUF file for llama.cpp and Ollama
+        ollama  Register a model with Ollama, prompted the way it was trained
     USAGE
 
     class << self
@@ -88,6 +91,7 @@ module RPEFT
 
         case format
         when 'gguf' then ExportGGUF.run(rest, out: out, err: err)
+        when 'ollama' then ExportOllama.run(rest, out: out, err: err)
         when nil, 'help', '--help', '-h'
           out.puts EXPORT_USAGE
           0

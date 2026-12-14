@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'net/http'
+require 'open3'
+require 'securerandom'
 
 # Exports a merged tiny model to GGUF with a real llama.cpp checkout. Needs what the LoRA integration tests
 # need, plus LLAMA_CPP_DIR pointing at a llama.cpp checkout and the converter's own dependencies, such as
@@ -37,15 +40,96 @@ class TestGGUFIntegration < Minitest::Test
     refute_includes without_template, RPEFT::GGUF::CHAT_TEMPLATE_KEY
   end
 
+  QUESTION = 'What is Ruby?'
+
+  # Registers a model of each dataset format with a real Ollama, which CI does not have, and compares the prompt Ollama
+  # hands the model with the one it was trained on. _debug_render_only is Ollama's own, undocumented way to ask for it.
+  def test_ollama_prompts_a_model_as_it_was_trained
+    skip('install Ollama to run the Ollama export test') unless RPEFT::Ollama.tools['ollama']
+
+    base = loadable_model
+    text = merged_model('text', [{text: "User: #{QUESTION}\nAssistant: A language."}], base: base)
+    registered(text) do |name|
+      prompt = "User: #{QUESTION}\nAssistant:"
+
+      assert_equal prompt, rendered('/api/generate', model: name, prompt: prompt)
+    end
+
+    instruction = merged_model('instruction', [{instruction: QUESTION, output: 'A language.'}], base: base)
+    registered(instruction) do |name|
+      [[nil, QUESTION], ['a gem', "#{QUESTION}\n\n### Input:\na gem"]].each do |input, prompt|
+        assert_equal trained_instruction(input), rendered('/api/generate', model: name, prompt: prompt)
+      end
+    end
+
+    messages = [{role: 'user', content: QUESTION}]
+    chat = merged_model('messages', [{messages: [*messages, {role: 'assistant', content: 'A language.'}]}], base: base)
+    registered(instruction, chat_template: false) do |name|
+      assert_equal trained_instruction(nil), rendered('/api/generate', model: name, prompt: trained_instruction(nil))
+    end
+
+    registered(chat) do |name, modelfile|
+      assert_includes modelfile, 'PARAMETER stop <|im_end|>'
+      assert_equal trained_chat(chat, messages), rendered('/api/chat', model: name, messages: messages)
+    end
+  end
+
   private
 
-  def merged_model
-    dataset = File.join(@workdir, 'train.jsonl')
-    File.write(dataset, [{text: 'Ruby is fun.'}, {text: 'Gems are libraries.'}].map(&:to_json).join("\n"))
+  def merged_model(name = 'text', records = [{text: 'Ruby is fun.'}, {text: 'Gems are libraries.'}], base: TINY_MODEL)
     adapter = RPEFT::LoRA.train(
-      model: TINY_MODEL, dataset: dataset, output_dir: File.join(@workdir, 'adapter'),
-      rank: 2, epochs: 1, batch_size: 2, max_length: 32, device: :cpu
+      model: base, dataset: records, output_dir: File.join(@workdir, "#{name}-adapter"),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
     )
-    adapter.merge(output_dir: File.join(@workdir, 'merged'))
+    adapter.merge(output_dir: File.join(@workdir, "#{name}-merged"))
+  end
+
+  # The tiny model converts, but its attention heads are of a size llama.cpp refuses to load. This one, with random
+  # weights and the same tokenizer, runs.
+  def loadable_model
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'base')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.save_pretrained(path)
+    config = transformers.AutoConfig.from_pretrained(TINY_MODEL).to_dict
+    config = transformers.Qwen2Config.new(
+      vocab_size: config['vocab_size'], hidden_size: 64, intermediate_size: 64, num_hidden_layers: 1,
+      num_attention_heads: 2, num_key_value_heads: 2, eos_token_id: tokenizer.eos_token_id
+    )
+    transformers.AutoModelForCausalLM.from_config(config).save_pretrained(path)
+    path
+  end
+
+  # Only a model this registered is removed: the name is random, and an export that failed registered nothing.
+  def registered(model, **options)
+    name = model.export_to_ollama("rpeft-integration-#{SecureRandom.hex(8)}", **options)
+    modelfile, = Open3.capture2e(RPEFT::Ollama.tools['ollama'], 'show', name, '--modelfile')
+
+    yield name, modelfile
+  ensure
+    Open3.capture2e(RPEFT::Ollama.tools['ollama'], 'rm', name) if name
+  end
+
+  def rendered(path, **request)
+    # The server the ollama command talks to.
+    host = ENV.fetch('OLLAMA_HOST', 'localhost')
+    host = "http://#{host}#{':11434' unless host.match?(/:\d+\z/)}" unless host.include?('://')
+    uri = URI("#{host}#{path}")
+    response = Net::HTTP.post(uri, request.merge(stream: false, _debug_render_only: true).to_json, 'Content-Type' => 'application/json')
+    body = JSON.parse(response.body)
+    body.dig('_debug_info', 'rendered_template') || flunk("Ollama rendered no prompt: #{body}")
+  end
+
+  def trained_instruction(input)
+    dataset = RPEFT::Dataset.coerce([{instruction: QUESTION, input: input, output: 'A language.'}.compact])
+    JSON.parse(File.readlines(dataset.path).first)['prompt']
+  ensure
+    dataset&.discard
+  end
+
+  def trained_chat(model, messages)
+    tokenizer = PyCall.import_module('transformers').AutoTokenizer.from_pretrained(model.path)
+    PyCall.import_module('rpeft_backend._chat').render(tokenizer, messages.map { |message| message.transform_keys(&:to_s) }, true).to_s
   end
 end

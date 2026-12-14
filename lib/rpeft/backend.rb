@@ -5,13 +5,14 @@ require_relative 'backend/error_translation'
 module RPEFT
   # Seam between the Ruby API and the Python backend.
   #
-  # A backend implements four methods, each taking and returning plain Hashes with String keys:
+  # A backend implements these methods, each taking and returning plain Hashes with String keys:
   #
   #   train_lora(config)    -> Hash, yielding a progress Hash per logged step when given a block;
   #                            what the block raises ends the run and is raised to the caller
   #   merge_lora(config)    -> Hash
   #   generate(config)      -> Hash
   #   detect_device(config) -> Hash
+  #   chat_format(config)   -> Hash
   #   diagnostics           -> Hash
   #
   # Backend::Python is the default implementation. Tests inject a fake via RPEFT.backend=.

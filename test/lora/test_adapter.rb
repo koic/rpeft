@@ -168,6 +168,18 @@ class TestLoRAAdapter < RPEFTTest
     metadata = JSON.parse(File.read(File.join(merged_dir, 'rpeft_metadata.json')))
     assert_equal 'merged_model', metadata['kind']
     assert_equal 'fake/model', metadata['base_model']
+    assert_nil metadata['dataset_format']
+  end
+
+  def test_merge_carries_the_dataset_format_on_to_the_merged_model
+    adapter = RPEFT::LoRA::Adapter.new(
+      path: @adapter_dir, base_model: 'fake/model', metadata: {'training' => {'dataset_format' => 'instruction'}}
+    )
+    merged_dir = File.join(@workdir, 'merged')
+
+    adapter.merge(output_dir: merged_dir)
+
+    assert_equal 'instruction', JSON.parse(File.read(File.join(merged_dir, 'rpeft_metadata.json')))['dataset_format']
   end
 
   def test_merge_refuses_an_output_dir_holding_unrelated_files

@@ -13,7 +13,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
-- GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes
+- GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
 - Validation loss, per-epoch checkpoints, and resuming
 - Training progress through a block, and its history in the adapter metadata
@@ -352,23 +352,44 @@ model.export_gguf('./ruby-model.gguf', chat_template: false, llama_cpp: '~/src/l
 
 This removes the default chat template, the one Ollama used in that check, and the list of named ones; templates stored under their own names, such as one for tool use, stay.
 Leaving it out uses `gguf_new_metadata.py` from the same checkout and briefly needs room for one more copy of the file.
-Keep the chat template for a model fine-tuned on chat-format data: Ollama then needs a Modelfile with the `FROM` line alone, and its chat answers as `#chat` does.
-
-To run a file exported without its chat template in Ollama, point a Modelfile at it and give a template that passes the prompt through:
-
-```text
-FROM ./ruby-model.gguf
-TEMPLATE {{ .Prompt }}
-```
-
-```console
-$ ollama create ruby-model -f Modelfile
-$ ollama run ruby-model $'User: How do I find the minimum value in an array?\nAssistant:'
-```
+Keep the chat template for a model fine-tuned on chat-format data. [Running in Ollama](#running-in-ollama) makes either choice, and writes the Modelfile that goes with it.
 
 The converter loads some tokenizers with `trust_remote_code=True`, so it runs offline with empty Hugging Face caches of its own, and a model directory is refused when it holds Python code,
 `auto_map` in a JSON file, a link leading out of it or to a directory, a hard link, or a special file. Any of these could run code or carry another file, such as a credential, into the GGUF file.
 The checks run before the converter starts, which is why the directory must not change during the export.
+
+### Running in Ollama
+
+`export_to_ollama` registers a merged model with [Ollama](https://ollama.com), set up to be prompted the way it was trained.
+It exports the model to GGUF on the way, so it needs a llama.cpp checkout and a model you merged yourself, as described in [Exporting to GGUF](#exporting-to-gguf):
+
+```ruby
+model = adapter.merge(output_dir: './ruby-model')
+model.export_to_ollama('ruby-model', llama_cpp: '~/src/llama.cpp') # => "ruby-model"
+```
+
+How to ask the model depends on the format of the dataset it was trained on:
+
+| Trained on    | Ask with                                 | Example                                                    |
+| ------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| `text`        | A prompt written as in the training data | `ollama run ruby-model $'User: How do I ...?\nAssistant:'` |
+| `instruction` | The instruction alone                    | `ollama run ruby-model 'Explain what Array#map does'`      |
+| `messages`    | A chat                                   | `ollama run ruby-model`, or Ollama's chat API              |
+
+For an instruction with an `input`, put the input under its heading: `$'Add the numbers\n\n### Input:\n1 and 2'`.
+
+Registering a name Ollama already has is an error. To register a model again after retraining it, pass `replace: true`:
+
+```ruby
+model.export_to_ollama('ruby-model', replace: true, llama_cpp: '~/src/llama.cpp')
+```
+
+The format is recorded when the adapter is merged. A model merged before RPEFT 0.8.0, from an adapter made with plain PEFT, or not by RPEFT has no such record and needs `chat_template:`:
+`true` to chat with it through its chat template, `false` to pass prompts through as they are. Either also overrides the record.
+
+`quantize:` and `llama_quantize:` work as in `export_gguf`, and `ollama:` gives the path of an `ollama` that is not on `PATH`.
+The export works next to the model directory, so that disk needs room for the GGUF file, plus a 16-bit copy of the model for `:q6_k`, `:q5_k_m`, and `:q4_k_m`.
+Its files are removed once Ollama has its own copy; `output_dir:` keeps the GGUF file and the Modelfile in a new or empty directory as well.
 
 ### Environment check
 
@@ -389,21 +410,22 @@ bitsandbytes: OK 0.50.2
 Device:       mps (CUDA: no, MPS: yes)
 llama.cpp:    OK /Users/you/src/llama.cpp
 Quantizer:    OK /opt/homebrew/bin/llama-quantize
+Ollama:       OK /usr/local/bin/ollama
 Status:       OK
 ```
 
-The bitsandbytes line, for training in 4-bit, and the llama.cpp lines, for GGUF export, are optional and never affect the status.
+The bitsandbytes line, for training in 4-bit, the llama.cpp lines, for GGUF export, and the Ollama line are optional and never affect the status.
 
 ### Errors
 
 Python exceptions never surface raw. They are translated into `RPEFT::DependencyError`, `RPEFT::ModelLoadError`, `RPEFT::DatasetError`, `RPEFT::TrainingError`,
 `RPEFT::MergeError`, or `RPEFT::GenerationError`, and the original Python error (with its traceback) stays reachable via `error.cause`.
-A failing llama.cpp tool during GGUF export raises `RPEFT::ExportError` with the end of the tool's output.
+A failing llama.cpp tool or `ollama create` during an export raises `RPEFT::ExportError` with the end of the tool's output.
 Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before the backend is called.
 
 ## CLI
 
-The CLI covers the core of the lifecycle: training, merging, generation from a prompt, and GGUF export.
+The CLI covers the core of the lifecycle: training, merging, generation from a prompt, and export to GGUF and Ollama.
 Validation datasets, checkpoints, and chat are available from the Ruby API only.
 
 ```console
@@ -448,6 +470,15 @@ $ rpeft export gguf \
     --model ruby-model \
     --output ruby-model.gguf \
     --no-chat-template \
+    --llama-cpp ~/src/llama.cpp
+```
+
+`rpeft export ollama` registers it with Ollama as `export_to_ollama` does, and takes the same choices, `--[no-]chat-template` among them:
+
+```console
+$ rpeft export ollama \
+    --model ruby-model \
+    --name ruby-model \
     --llama-cpp ~/src/llama.cpp
 ```
 

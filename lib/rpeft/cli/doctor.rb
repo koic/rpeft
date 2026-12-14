@@ -30,6 +30,7 @@ module RPEFT
           line 'Backend', "NG #{backend['error']}"
         end
         render_gguf(report['gguf'])
+        render_ollama(report['ollama'])
 
         # Uppercase for consistency with the OK/MISSING library markers;
         # the check API itself keeps the machine-readable lowercase value.
@@ -87,6 +88,12 @@ module RPEFT
         end
 
         line 'Quantizer', gguf['quantizer'] ? "OK #{gguf['quantizer']}" : "no #{GGUF::QUANTIZER} (optional, for q6_k, q5_k_m, and q4_k_m)"
+      end
+
+      def render_ollama(ollama)
+        path = (ollama || {})['ollama']
+
+        line 'Ollama', path ? "OK #{path}" : "no #{Ollama::EXECUTABLE} (optional, for export_to_ollama)"
       end
 
       def render_hint(report)

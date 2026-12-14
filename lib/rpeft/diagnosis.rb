@@ -12,8 +12,9 @@ module RPEFT
     end
 
     def report
-      # The llama.cpp tools are optional, for GGUF export only, so they never affect the status.
-      base = {'ruby' => {'version' => RUBY_VERSION, 'rpeft' => VERSION}, 'gguf' => GGUF.tools}
+      # The llama.cpp tools and Ollama are optional, for GGUF and Ollama export only, so they never affect the status.
+      base = {'ruby' => {'version' => RUBY_VERSION, 'rpeft' => VERSION}, 'gguf' => GGUF.tools, 'ollama' => Ollama.tools}
+
       begin
         diagnostics = @backend.diagnostics
       rescue Error => e

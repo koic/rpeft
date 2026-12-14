@@ -11,16 +11,20 @@ module RPEFT
     # Not config.json: it is a common name outside model directories, and a mistyped save destination
     # holding one would otherwise be deleted.
     REPLACE_MARKERS = [METADATA_FILE].freeze
+    # Far more than RPEFT writes, so a larger file, or a link to one, is not read whole to find that out.
+    MAX_METADATA_BYTES = 1024 * 1024
 
     attr_reader :path, :base_model
 
     # Marks dir as a merged model saved by RPEFT, which is what lets a later #save replace it.
-    def self.write_metadata(dir, base_model:)
+    # The dataset format is the adapter's, which decides how a runtime such as Ollama should prompt the model.
+    def self.write_metadata(dir, base_model:, dataset_format: nil)
       metadata = {
         'schema_version' => 1,
         'rpeft_version' => VERSION,
         'kind' => 'merged_model',
         'base_model' => base_model,
+        'dataset_format' => dataset_format,
         'created_at' => Time.now.iso8601
       }
       File.write(File.join(dir, METADATA_FILE), "#{JSON.pretty_generate(metadata)}\n")
@@ -44,6 +48,18 @@ module RPEFT
     def export_gguf(output, quantize: :q8_0, chat_template: true, llama_cpp: nil, llama_quantize: nil)
       GGUF.export(
         path, output, quantize: quantize, chat_template: chat_template, llama_cpp: llama_cpp, llama_quantize: llama_quantize
+      )
+    end
+
+    # Registers the model with Ollama under name, through a GGUF file and a Modelfile, and returns the name.
+    # How Ollama prompts the model follows the dataset format recorded at merge; for a model without that record,
+    # chat_template: says whether the model's chat template shapes its prompts. See Ollama for the rest.
+    # A model Ollama already has under name is replaced only with replace: true.
+    def export_to_ollama(name, chat_template: nil, quantize: :q8_0, llama_cpp: nil, llama_quantize: nil, ollama: nil, output_dir: nil, replace: false)
+      Ollama.export(
+        path, name,
+        dataset_format: dataset_format, chat_template: chat_template, quantize: quantize,
+        llama_cpp: llama_cpp, llama_quantize: llama_quantize, ollama: ollama, output_dir: output_dir, replace: replace
       )
     end
 
@@ -76,6 +92,26 @@ module RPEFT
         seed: seed,
         quantization: quantization
       )
+    end
+
+    # @api private
+    #
+    # The format of the dataset the adapter was trained on, recorded by a merge with RPEFT 0.8.0 or later; nil for
+    # a Hub id, an older merge, an adapter that recorded none, such as one from plain PEFT, or any other directory.
+    # A metadata file of another shape counts as no record rather than failing the export.
+    def dataset_format
+      file = File.join(path, METADATA_FILE)
+      return nil unless File.file?(file)
+
+      content = File.open(file) { |io| io.read(MAX_METADATA_BYTES + 1) } || +''
+      raise ModelLoadError, "#{file} is too large to be RPEFT metadata" if content.bytesize > MAX_METADATA_BYTES
+
+      metadata = JSON.parse(content.force_encoding(Encoding::UTF_8))
+      metadata['dataset_format'] if metadata.is_a?(Hash)
+    rescue JSON::ParserError
+      nil
+    rescue SystemCallError => e
+      raise ModelLoadError, "could not read #{file}: #{e.message}"
     end
   end
 end
