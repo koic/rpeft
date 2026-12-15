@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-16)
+
+A merged model can now be put into Ollama with one command, given a llama.cpp checkout, without writing a Modelfile by hand.
+Existing code trains and generates as in 0.7.0, except for how warnings are displayed and the size limit on an adapter's JSON files.
 
 - `RPEFT::Model#export_to_ollama` (`rpeft export ollama`) exports a merged model to GGUF and registers it with Ollama,
   with a Modelfile that prompts it the way it was trained: text passed through, an instruction put under the headings it was trained with,
