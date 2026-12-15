@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `RPEFT::LoRA::Adapter.load` refuses a `rpeft_metadata.json` or `adapter_config.json` larger than 256 MB with `RPEFT::ModelLoadError`
+  instead of reading it into memory
+
 ## 0.7.0 (2026-12-11)
 
 A model trained in 4-bit can now be compared with its base model, and run once merged, on the GPU it was trained on.

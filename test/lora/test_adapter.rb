@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'minitest/mock'
 
 class TestLoRAAdapter < RPEFTTest
   def setup
@@ -274,6 +275,49 @@ class TestLoRAAdapter < RPEFTTest
     assert_match(/rpeft_metadata\.json does not hold a JSON object/, error.message)
   end
 
+  # What read_limited opens, reporting a size and refusing to be read beyond what it was given.
+  class OpenedFile
+    attr_reader :size
+
+    def initialize(size, content = nil)
+      @size = size
+      @content = content
+    end
+
+    def read(_limit)
+      @content || raise('read a file over the limit')
+    end
+  end
+
+  def test_load_refuses_a_file_too_large_to_be_adapter_metadata_without_reading_it
+    limit = RPEFT::LoRA::Adapter::MAX_JSON_BYTES
+
+    %w(adapter_config.json rpeft_metadata.json).each do |name|
+      File.write(File.join(@adapter_dir, name), '{}')
+
+      assert_match(/#{Regexp.escape(name)} is larger than 256 MB/, load_error(OpenedFile.new(limit + 1)))
+    end
+  end
+
+  def test_load_refuses_a_file_that_grew_past_the_limit_after_its_size_was_taken
+    File.write(File.join(@adapter_dir, 'rpeft_metadata.json'), '{}')
+    grown = Struct.new(:bytesize).new(RPEFT::LoRA::Adapter::MAX_JSON_BYTES + 1)
+
+    assert_match(/rpeft_metadata\.json is larger than 256 MB/, load_error(OpenedFile.new(2, grown)))
+  end
+
+  def test_load_reads_metadata_with_characters_beyond_ascii_and_refuses_an_empty_file
+    file = File.join(@adapter_dir, 'rpeft_metadata.json')
+    model = "mod#{[0xE8].pack('U')}le"
+    File.write(file, JSON.generate('base_model' => model))
+
+    assert_equal model, RPEFT::LoRA::Adapter.load(@adapter_dir).base_model
+
+    File.write(file, '')
+
+    assert_match(/failed to parse/, assert_raises(RPEFT::ModelLoadError) { RPEFT::LoRA::Adapter.load(@adapter_dir) }.message)
+  end
+
   def test_load_refuses_a_peft_config_that_is_not_a_json_object
     File.write(File.join(@adapter_dir, 'adapter_config.json'), '[]')
 
@@ -384,6 +428,12 @@ class TestLoRAAdapter < RPEFTTest
       raise RPEFT::MergeError, 'disk full'
     end
     RPEFT.backend = backend
+  end
+
+  def load_error(opened)
+    File.stub(:open, ->(*, &block) { block.call(opened) }) {
+      assert_raises(RPEFT::ModelLoadError) { RPEFT::LoRA::Adapter.load(@adapter_dir) }
+    }.message
   end
 
   def new_adapter

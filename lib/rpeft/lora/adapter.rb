@@ -14,6 +14,8 @@ module RPEFT
       # Where the backend keeps checkpoints while training; see python/rpeft_backend/_training.py.
       TRAINER_DIR = '.trainer'
       REPLACE_MARKERS = [METADATA_FILE, PEFT_CONFIG_FILE].freeze
+      # Room for the history of a run of some ten million steps; a larger file would only be read into memory.
+      MAX_JSON_BYTES = 256 * 1024 * 1024
 
       attr_reader :path, :base_model, :rank, :alpha, :dropout, :target_modules, :metadata
 
@@ -64,12 +66,23 @@ module RPEFT
 
         # The file may come from anywhere; what is not an object would fail later as a TypeError, past the CLI's error handling.
         def parse_json_object(file)
-          parsed = JSON.parse(File.read(file))
+          parsed = JSON.parse(read_limited(file))
           raise ModelLoadError, "#{file} does not hold a JSON object" unless parsed.is_a?(Hash)
 
           parsed
         rescue JSON::ParserError => e
           raise ModelLoadError, "failed to parse #{file}: #{e.message}"
+        end
+
+        # The size is that of the file opened, and the read stops at the limit too, so one swapped or still growing
+        # is not read whole either.
+        def read_limited(file)
+          content = File.open(file, 'rb') { |io| io.size > MAX_JSON_BYTES ? nil : (io.read(MAX_JSON_BYTES + 1) || +'') }
+          if content.nil? || content.bytesize > MAX_JSON_BYTES
+            raise ModelLoadError, "#{file} is larger than #{MAX_JSON_BYTES / 1024 / 1024} MB"
+          end
+
+          content.force_encoding(Encoding::UTF_8)
         end
       end
 
