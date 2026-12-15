@@ -1,5 +1,6 @@
 import importlib.util
 
+from . import _printable
 from ._errors import BackendError, stage
 
 QUANTIZATIONS = ("nf4",)
@@ -10,6 +11,7 @@ def load_tokenizer_and_model(base_model, dtype, device, trust_remote_code=False,
         import torch
         from transformers import AutoModelForCausalLM
 
+        _printable.cover_transformers()
         options = _quantization_options(quantization, dtype, device)
         tokenizer = load_tokenizer(base_model, trust_remote_code=trust_remote_code)
         model = AutoModelForCausalLM.from_pretrained(
@@ -53,6 +55,7 @@ def _quantization_options(quantization, dtype, device):
 def load_tokenizer(base_model, trust_remote_code=False):
     from transformers import AutoTokenizer
 
+    _printable.cover_transformers()
     tokenizer = AutoTokenizer.from_pretrained(
         base_model, use_fast=True, trust_remote_code=trust_remote_code
     )

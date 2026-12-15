@@ -724,6 +724,114 @@ class TestLoRAIntegration < Minitest::Test
     PyCall.exec('importlib.util.find_spec = rpeft_test_find_spec')
   end
 
+  def test_warnings_show_control_characters_of_the_model_files_instead_of_sending_them_to_the_terminal
+    RPEFT.check
+    path = File.join(@workdir, 'model')
+    transformers = PyCall.import_module('transformers')
+    transformers.AutoTokenizer.from_pretrained(TINY_MODEL).save_pretrained(path)
+    transformers.AutoModelForCausalLM.from_pretrained(TINY_MODEL).save_pretrained(path)
+    # Transformers warns about this mismatch by quoting the value. Whether the load then fails is up to its version.
+    config_file = File.join(path, 'config.json')
+    config = JSON.parse(File.read(config_file)).merge('num_labels' => "\e[2Jhidden\a", 'id2label' => {'0' => 'label'})
+    File.write(config_file, JSON.generate(config))
+    adapter = RPEFT::LoRA::Adapter.new(path: path, base_model: path)
+
+    {
+      generate: -> { RPEFT::Model.new(path: path).generate('hi', max_new_tokens: 1, device: :cpu) },
+      train: -> { RPEFT::LoRA.train(model: path, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), epochs: 1, device: :cpu) },
+      merge: -> { adapter.merge(output_dir: File.join(@workdir, 'merged')) }
+    }.each do |name, call|
+      printed = capture_subprocess_io {
+        begin
+          call.call
+        rescue RPEFT::Error
+          nil
+        end
+      }.join
+
+      assert_includes printed, '\x1B[2Jhidden\x07', name
+      refute_match(/[\e\a]/, printed, name)
+    end
+  end
+
+  def test_the_report_on_weights_a_model_does_not_use_stays_readable
+    RPEFT.check
+    path = File.join(@workdir, 'model')
+    transformers = PyCall.import_module('transformers')
+    transformers.AutoTokenizer.from_pretrained(TINY_MODEL).save_pretrained(path)
+    model = transformers.AutoModelForCausalLM.from_pretrained(TINY_MODEL)
+    weights = model.state_dict
+    weights['vision_tower.weight'] = PyCall.import_module('torch').zeros(2, 2)
+    model.save_pretrained(path, state_dict: weights)
+
+    printed = capture_subprocess_io { RPEFT::Model.new(path: path).generate('hi', max_new_tokens: 1, device: :cpu) }.join
+
+    # Transformers 5 sets its heading in bold; the styles it uses must not be spelled out.
+    assert_includes printed, 'vision_tower.weight'
+    refute_includes printed, '\x1B'
+  end
+
+  def test_logs_and_warnings_show_control_characters_once_their_text_is_complete
+    RPEFT.check
+    # The first load is what covers the handler Transformers gives itself.
+    PyCall.import_module('rpeft_backend._models').load_tokenizer(TINY_MODEL)
+
+    printed = capture_subprocess_io {
+      PyCall.exec(<<~'PYTHON')
+        import logging, warnings
+        for rpeft_test_name in ("transformers.rpeft_test", "peft.rpeft_test"):
+            rpeft_test_logger = logging.getLogger(rpeft_test_name)
+            rpeft_test_logger.warning("plain %d%%\n\tsecond line", 5)
+            rpeft_test_logger.warning("from %s", "\x1b]0;title\x07")
+            rpeft_test_logger.warning("\x1b[1mbold\x1b[0m \x1b[38;5;208morange\x1b[0m %s", "\x1b[8mhidden\x1b[0;8m")
+            try:
+                raise ValueError("raised \x1b[2J")
+            except ValueError:
+                rpeft_test_logger.exception("failed")
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")
+            warnings.warn("careful \x9b2J")
+      PYTHON
+    }.join
+
+    assert_equal 2, printed.scan("plain 5%\n\tsecond line\n").size
+    assert_equal 2, printed.scan('from \x1B]0;title\x07').size
+    assert_equal 2, printed.scan("\e[1mbold\e[0m \e[38;5;208morange\e[0m \\x1B[8mhidden\\x1B[0;8m").size
+    assert_equal 2, printed.scan('ValueError: raised \x1B[2J').size
+    assert_includes printed, 'UserWarning: careful \x9B2J'
+    refute_match(/\e(?!\[(?:0|1|38;5;208)m)|[\a\u009B]/, printed)
+  end
+
+  def test_other_python_code_in_the_process_keeps_its_log_records_filters_and_handlers
+    RPEFT.check
+    PyCall.import_module('rpeft_backend._models').load_tokenizer(TINY_MODEL)
+
+    PyCall.exec(<<~'PYTHON')
+      import io, logging
+      rpeft_test_stream, rpeft_test_records = io.StringIO(), []
+
+      class RPEFTTestFilter(logging.Filter):
+          def filter(self, record):
+              rpeft_test_records.append((record.msg, dict(record.args)))
+              record.args = dict(record.args, token="[REDACTED]")
+              return True
+
+      rpeft_test_handler = logging.StreamHandler(rpeft_test_stream)
+      rpeft_test_handler.setFormatter(logging.Formatter("\x1b[33m%(message)s\x1b[0m"))
+      rpeft_test_handler.addFilter(RPEFTTestFilter())
+      for rpeft_test_name in ("rpeft_test_app", "transformers"):
+          rpeft_test_logger = logging.getLogger(rpeft_test_name)
+          rpeft_test_logger.addHandler(rpeft_test_handler)
+          rpeft_test_propagate, rpeft_test_logger.propagate = rpeft_test_logger.propagate, False
+          rpeft_test_logger.warning("model=%(model)s token=%(token)s", {"model": "\x1b[2J", "token": "secret"})
+          rpeft_test_logger.removeHandler(rpeft_test_handler)
+          rpeft_test_logger.propagate = rpeft_test_propagate
+    PYTHON
+
+    assert_equal "\e[33mmodel=\e[2J token=[REDACTED]\e[0m\n" * 2, PyCall.eval('rpeft_test_stream.getvalue()').to_s
+    assert PyCall.eval(%q(all(record == ("model=%(model)s token=%(token)s", {"model": "\x1b[2J", "token": "secret"}) for record in rpeft_test_records)))
+  end
+
   def test_lora_train_accepts_an_instruction_dataset
     path = write_jsonl('instructions.jsonl', [
                          {instruction: 'Say hi', output: 'hello'},

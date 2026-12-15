@@ -4,6 +4,8 @@
 
 - `RPEFT::LoRA::Adapter.load` refuses a `rpeft_metadata.json` or `adapter_config.json` larger than 256 MB with `RPEFT::ModelLoadError`
   instead of reading it into memory
+- Log messages of Transformers and PEFT, and Python warnings, show control characters, such as `\x1B`, as the CLI does, instead of printing them.
+  They quote values of the model's files, which garbled the terminal. The colors and bold text of Transformers stay
 
 ## 0.7.0 (2026-12-11)
 

@@ -15,6 +15,8 @@ import math
 import os
 import sys
 
+from . import _printable
+
 __version__ = "0.7.0"
 
 
@@ -52,6 +54,7 @@ def _repair_sys_executable():
 
 
 _repair_sys_executable()
+_printable.install()
 
 
 def train_lora(config_json, on_progress=None):

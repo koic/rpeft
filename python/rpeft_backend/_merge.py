@@ -1,6 +1,6 @@
 import gc
 
-from . import _chat, _models
+from . import _chat, _models, _printable
 from ._errors import stage
 
 
@@ -10,6 +10,7 @@ def merge_lora(config):
         from peft.tuners.tuners_utils import BaseTunerLayer
         from transformers import AutoModelForCausalLM
 
+        _printable.cover_transformers()
         adapter_path = config["adapter_path"]
         output_dir = config["output_dir"]
         base_model = config.get("base_model") or PeftConfig.from_pretrained(
