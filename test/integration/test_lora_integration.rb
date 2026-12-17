@@ -515,6 +515,19 @@ class TestLoRAIntegration < Minitest::Test
     })
   end
 
+  def test_generate_stops_on_the_eos_closing_text_examples_when_the_generation_config_leaves_it_out
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'llama')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.save_pretrained(path)
+    transformers.AutoModelForCausalLM.from_pretrained(TINY_MODEL).save_pretrained(path)
+    model = RPEFT::Model.new(path: path)
+
+    # The tiny model's generation config stops on token 1 alone, while text and instruction examples end with its tokenizer's EOS, 2.
+    assert_equal([[1, tokenizer.eos_token_id]], eos_token_ids_given_to_generate { model.generate('Ruby is', max_new_tokens: 2, device: :cpu) })
+  end
+
   def test_plain_chat_rendering_leaves_replies_open_for_a_tokenizer_without_an_eos
     tokenizer, = tokenizer_and_data
     tokenizer.chat_template = nil

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `#generate` also stops on the tokenizer's EOS, which text and instruction examples end with, where the model's generation config lists another token,
+  so a model fine-tuned on them no longer runs past its answer until `max_new_tokens:`
+
 ## 0.8.0 (2026-12-16)
 
 A merged model can now be put into Ollama with one command, given a llama.cpp checkout, without writing a Modelfile by hand.

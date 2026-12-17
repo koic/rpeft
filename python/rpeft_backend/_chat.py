@@ -68,7 +68,7 @@ def missing_end_of_turn(tokenizer, generation_config):
     the model stops on the token already, or when the turn ends with no special token.
     """
     token = _end_of_turn(tokenizer)
-    if token is None or token in _stop_token_ids(generation_config):
+    if token is None or token in stop_token_ids(generation_config):
         return None
     return token
 
@@ -79,10 +79,10 @@ def eos_token_ids_with_end_of_turn(tokenizer, generation_config):
     if token is None:
         return None
     # First, as instruction-tuned Qwen models list theirs.
-    return [token] + _stop_token_ids(generation_config)
+    return [token] + stop_token_ids(generation_config)
 
 
-def _stop_token_ids(generation_config):
+def stop_token_ids(generation_config):
     # Only the generation config counts: generate() stops on its EOS ids alone, not on the tokenizer's EOS.
     configured = getattr(generation_config, "eos_token_id", None)
     ids = list(configured) if isinstance(configured, (list, tuple)) else [configured]

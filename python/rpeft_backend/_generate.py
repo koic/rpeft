@@ -58,6 +58,9 @@ def generate(config):
             else:
                 prompt = config["prompt"]
                 add_special_tokens = True
+                eos_token_ids = eos_token_ids_with_tokenizer_eos(tokenizer, model.generation_config)
+                if eos_token_ids is not None:
+                    generation_options["eos_token_id"] = eos_token_ids
 
             input_ids = torch.tensor([_models.encode(tokenizer, prompt, add_special_tokens)], device=device)
             inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
@@ -76,3 +79,16 @@ def generate(config):
         model = None
         gc.collect()
         _device.empty_cache(device)
+
+
+def eos_token_ids_with_tokenizer_eos(tokenizer, generation_config):
+    """The generation config's EOS ids with the tokenizer's EOS added, or None when it is there already.
+
+    Text and instruction examples end with the tokenizer's EOS, which is what a fine-tuned model learns to stop with,
+    but generate() stops on the generation config's EOS ids alone, and some models list another token there.
+    """
+    eos = getattr(tokenizer, "eos_token_id", None)
+    configured = _chat.stop_token_ids(generation_config)
+    if eos is None or eos in configured:
+        return None
+    return configured + [eos]
