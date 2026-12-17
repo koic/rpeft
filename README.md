@@ -146,7 +146,8 @@ adapter.metadata.dig('training', 'history')
 
 ### Generation
 
-`RPEFT::Model#generate` produces a completion for a prompt. It uses greedy decoding, so the output is deterministic for a given model and prompt.
+`RPEFT::Model#generate` produces a completion for a prompt. It decodes greedily, or by beam search where the model's generation config asks for it,
+so the output is deterministic for a given model and prompt.
 The model can be a merged model directory or a Hugging Face model id, which makes a before and after comparison one call each:
 
 ```ruby
