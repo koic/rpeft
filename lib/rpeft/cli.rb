@@ -5,6 +5,7 @@ require_relative 'cli/command'
 require_relative 'cli/lora_train'
 require_relative 'cli/lora_merge'
 require_relative 'cli/generate'
+require_relative 'cli/evaluate'
 require_relative 'cli/doctor'
 require_relative 'cli/export_gguf'
 require_relative 'cli/export_ollama'
@@ -20,6 +21,7 @@ module RPEFT
         lora train     Fine-tune a base model with LoRA
         lora merge     Merge a LoRA adapter into its base model
         generate       Generate text from a base or fine-tuned model
+        evaluate       Score a LoRA adapter against its base model on a dataset
         export gguf    Export a model to a GGUF file for llama.cpp and Ollama
         export ollama  Register a model with Ollama, prompted the way it was trained
         doctor         Diagnose the Python environment
@@ -52,6 +54,7 @@ module RPEFT
         when 'lora' then run_lora(rest, out: out, err: err)
         when 'export' then run_export(rest, out: out, err: err)
         when 'generate' then Generate.run(rest, out: out, err: err)
+        when 'evaluate' then Evaluate.run(rest, out: out, err: err)
         when 'doctor' then Doctor.run(rest, out: out, err: err)
         when 'version', '--version', '-v'
           out.puts VERSION

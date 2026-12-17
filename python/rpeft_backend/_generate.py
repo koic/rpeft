@@ -11,21 +11,7 @@ def generate(config):
 
     model = None
     try:
-        tokenizer, model = _models.load_tokenizer_and_model(
-            config["model"],
-            dtype=dtype,
-            device=device,
-            trust_remote_code=config.get("trust_remote_code", False),
-            quantization=config.get("quantization"),
-        )
-
-        adapter_path = config.get("adapter_path")
-        if adapter_path:
-            with stage("model_load"):
-                from peft import PeftModel
-
-                # Applied on top of the base weights; not merged.
-                model = PeftModel.from_pretrained(model, adapter_path)
+        tokenizer, model = load(config, device, dtype)
 
         with stage("generation"):
             import torch
@@ -33,52 +19,109 @@ def generate(config):
             if config.get("seed") is not None:
                 torch.manual_seed(config["seed"])
 
-            # Greedy decoding by default keeps the output deterministic
-            # for a given model and prompt, which demo scripts rely on;
-            # temperature or top_p switches sampling on.
-            generation_options = {
-                "max_new_tokens": config.get("max_new_tokens", 64),
-                "do_sample": False,
-                "pad_token_id": tokenizer.pad_token_id,
-            }
-            if config.get("temperature") is not None:
-                generation_options["temperature"] = float(config["temperature"])
-                generation_options["do_sample"] = True
-            if config.get("top_p") is not None:
-                generation_options["top_p"] = float(config["top_p"])
-                generation_options["do_sample"] = True
-
             messages = config.get("messages")
-            if messages:
-                prompt = _chat.render(tokenizer, messages, add_generation_prompt=True)
-                add_special_tokens = not _chat.writes_special_tokens(tokenizer)
-                eos_token_ids = _chat.eos_token_ids_with_end_of_turn(tokenizer, model.generation_config)
-                if eos_token_ids is not None:
-                    generation_options["eos_token_id"] = eos_token_ids
-            else:
-                prompt = config["prompt"]
-                add_special_tokens = True
-                eos_token_ids = eos_token_ids_with_tokenizer_eos(tokenizer, model.generation_config)
-                if eos_token_ids is not None:
-                    generation_options["eos_token_id"] = eos_token_ids
-
-            input_ids = torch.tensor([_models.encode(tokenizer, prompt, add_special_tokens)], device=device)
-            inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
-            with torch.no_grad():
-                output_ids = model.generate(**inputs, **generation_options)
-            completion_ids = output_ids[0][inputs["input_ids"].shape[1]:]
-            completion = tokenizer.decode(completion_ids, skip_special_tokens=True)
+            prompt = prepare(tokenizer, model, messages=messages) if messages else prepare(tokenizer, model, prompt=config["prompt"])
+            answer = complete(tokenizer, model, device, prompt, options(tokenizer, config))
 
         return {
-            "completion": str(completion),
+            "completion": answer["text"],
             "model": config["model"],
             "device": device,
-            "new_tokens": int(completion_ids.shape[0]),
+            "new_tokens": answer["new_tokens"],
         }
     finally:
         model = None
         gc.collect()
         _device.empty_cache(device)
+
+
+def load(config, device, dtype):
+    """The tokenizer and the model, with the adapter at adapter_path, if given, applied on top of its base weights."""
+    tokenizer, model = _models.load_tokenizer_and_model(
+        config["model"],
+        dtype=dtype,
+        device=device,
+        trust_remote_code=config.get("trust_remote_code", False),
+        quantization=config.get("quantization"),
+    )
+
+    adapter_path = config.get("adapter_path")
+    if adapter_path:
+        with stage("model_load"):
+            from peft import PeftModel
+
+            model = PeftModel.from_pretrained(model, adapter_path)
+
+    return tokenizer, model
+
+
+def options(tokenizer, config):
+    # Greedy decoding by default keeps the output deterministic for a given model and prompt, which demo scripts
+    # rely on; temperature or top_p switches sampling on. A generation config asking for beam search keeps it, which
+    # is deterministic too.
+    generation_options = {
+        "max_new_tokens": config.get("max_new_tokens", 64),
+        "do_sample": False,
+        "pad_token_id": tokenizer.pad_token_id,
+    }
+    if config.get("temperature") is not None:
+        generation_options["temperature"] = float(config["temperature"])
+        generation_options["do_sample"] = True
+    if config.get("top_p") is not None:
+        generation_options["top_p"] = float(config["top_p"])
+        generation_options["do_sample"] = True
+    return generation_options
+
+
+def prepare(tokenizer, model, prompt=None, messages=None):
+    """The text to complete, whether the tokenizer adds its special tokens to it, and the EOS ids to stop on.
+
+    A transcript is rendered with its generation prompt, as the model was trained to answer it.
+    """
+    if messages is not None:
+        return {
+            "text": _chat.render(tokenizer, messages, add_generation_prompt=True),
+            "add_special_tokens": not _chat.writes_special_tokens(tokenizer),
+            "eos_token_ids": _chat.eos_token_ids_with_end_of_turn(tokenizer, model.generation_config),
+        }
+
+    return {
+        "text": prompt,
+        "add_special_tokens": True,
+        "eos_token_ids": eos_token_ids_with_tokenizer_eos(tokenizer, model.generation_config),
+    }
+
+
+def complete(tokenizer, model, device, prompt, generation_options):
+    """The completion of a prepared prompt, how many tokens it took, and whether max_new_tokens cut it off."""
+    import torch
+
+    generation_options = dict(generation_options)
+    if prompt["eos_token_ids"] is not None:
+        generation_options["eos_token_id"] = prompt["eos_token_ids"]
+
+    input_ids = torch.tensor([_models.encode(tokenizer, prompt["text"], prompt["add_special_tokens"])], device=device)
+    inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
+    with torch.no_grad():
+        output_ids = model.generate(**inputs, **generation_options)
+    completion_ids = output_ids[0][input_ids.shape[1]:].tolist()
+
+    # The answer ends at its first stop token. Beam search returning several sequences pads a shorter one after it
+    # to the length of the longest, which is not part of the answer.
+    stops = prompt["eos_token_ids"] or _chat.stop_token_ids(model.generation_config)
+    stop = next((index for index, token in enumerate(completion_ids) if token in stops), None)
+    if stop is not None:
+        completion_ids = completion_ids[: stop + 1]
+    reached = len(completion_ids) >= generation_options["max_new_tokens"]
+    # A generation config may force an EOS as the last token the limit allows, which ends an answer the model had not
+    # finished. An answer at the limit then counts as cut off, even the rare one the model would have ended there.
+    forced = getattr(model.generation_config, "forced_eos_token_id", None) is not None
+    finished = stop is not None and not (reached and forced)
+    return {
+        "text": str(tokenizer.decode(completion_ids, skip_special_tokens=True)),
+        "new_tokens": len(completion_ids),
+        "cut_off": reached and not finished,
+    }
 
 
 def eos_token_ids_with_tokenizer_eos(tokenizer, generation_config):

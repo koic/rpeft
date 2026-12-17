@@ -35,6 +35,18 @@ module RPEFT
           end
         end
 
+        # @api private
+        #
+        # The file may come from anywhere; what is not an object would fail later as a TypeError, past the CLI's error handling.
+        def parse_json_object(file)
+          parsed = JSON.parse(read_limited(file))
+          raise ModelLoadError, "#{file} does not hold a JSON object" unless parsed.is_a?(Hash)
+
+          parsed
+        rescue JSON::ParserError => e
+          raise ModelLoadError, "failed to parse #{file}: #{e.message}"
+        end
+
         private
 
         def from_metadata(dir, metadata, base_model)
@@ -62,16 +74,6 @@ module RPEFT
             target_modules: config['target_modules'],
             metadata: {}
           )
-        end
-
-        # The file may come from anywhere; what is not an object would fail later as a TypeError, past the CLI's error handling.
-        def parse_json_object(file)
-          parsed = JSON.parse(read_limited(file))
-          raise ModelLoadError, "#{file} does not hold a JSON object" unless parsed.is_a?(Hash)
-
-          parsed
-        rescue JSON::ParserError => e
-          raise ModelLoadError, "failed to parse #{file}: #{e.message}"
         end
 
         # The size is that of the file opened, and the read stops at the limit too, so one swapped or still growing
@@ -151,6 +153,47 @@ module RPEFT
           top_p: top_p,
           seed: seed
         )
+      end
+
+      # Answers each example of an evaluation dataset with the adapter, and with it disabled, which is its base model,
+      # and scores both answers against the one the example expects; see Evaluation. The examples are asked in the
+      # format the adapter was trained on, instruction or messages, and decoded as #generate does, without sampling.
+      # scorer: takes the expected and the actual answer and returns true or false; it defaults to an exact match,
+      # whitespace around aside.
+      # A block, if given, is called with each Evaluation::Example as it is done; an exception it raises ends
+      # the evaluation and is raised from here, as Ctrl-C does at the next example.
+      def evaluate(dataset, scorer: nil, max_new_tokens: 256, limit: nil, device: :auto, &on_example)
+        scorer = Evaluation.scorer(scorer)
+        Evaluation.validate(max_new_tokens, limit)
+        require_base_model
+        config_file = File.join(path, PEFT_CONFIG_FILE)
+        Evaluation.check_adapter_config(self.class.parse_json_object(config_file)) if File.file?(config_file)
+        base_quantization = quantization
+        evaluation_dataset = Dataset.coerce(dataset, limit: limit)
+
+        begin
+          Evaluation.check_format(evaluation_dataset, training_value('dataset_format'))
+          examples = []
+          RPEFT.backend.evaluate(
+            'model' => base_model,
+            'adapter_path' => path,
+            'dataset_path' => evaluation_dataset.path,
+            'dataset_format' => evaluation_dataset.backend_format,
+            'max_new_tokens' => max_new_tokens,
+            'limit' => limit,
+            'device' => Device.resolve(device).to_s,
+            'trust_remote_code' => false,
+            'quantization' => base_quantization&.to_s
+          ) do |entry|
+            example = Evaluation.example(entry, scorer)
+            examples << example
+            on_example&.call(example)
+          end
+
+          Evaluation.new(examples: examples, quantization: base_quantization)
+        ensure
+          evaluation_dataset.discard unless evaluation_dataset.equal?(dataset)
+        end
       end
 
       # Continues a chat transcript with the adapter applied on top of the base model.

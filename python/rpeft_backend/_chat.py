@@ -158,6 +158,33 @@ def _check_roles(messages):
             )
 
 
+def trained_reply(tokenizer, messages, stop_ids):
+    """The transcript's last reply as the model learns to write it, or None where it cannot be located.
+
+    It is taken from the rendered transcript, after the generation prompt, as training takes it: some chat templates
+    change a reply as they render it, such as dropping the reasoning before </think> or adding an empty block of it.
+    The reply is then taken as_generated, and the whitespace the template puts around it is left out. A template that
+    renders the earlier turns differently once the reply follows leaves the reply nowhere to be found, as training
+    finds too unless it trains on the whole transcript.
+    """
+    start = render(tokenizer, messages[:-1], add_generation_prompt=True)
+    through = render(tokenizer, messages)
+    if not through.startswith(start):
+        return None
+
+    return as_generated(tokenizer, through[len(start):], stop_ids).strip()
+
+
+def as_generated(tokenizer, text, stop_ids):
+    """The text as a model trained to write it gets it back: cut where generation stops, at the first of stop_ids,
+    and decoded as a generated answer is, without special tokens and with the clean-up the tokenizer applies."""
+    from . import _models
+
+    ids = _models.encode(tokenizer, text, add_special_tokens=False)
+    end = next((index for index, token in enumerate(ids) if token in stop_ids), len(ids))
+    return str(tokenizer.decode(ids[:end], skip_special_tokens=True))
+
+
 def _without_control_tokens(tokenizer, messages):
     # The rendered text is tokenized as a whole, so a control token such as <|im_end|> written inside
     # a message would end the turn there and the rest would be read as a turn of its own. Message text

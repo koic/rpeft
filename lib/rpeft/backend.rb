@@ -11,6 +11,8 @@ module RPEFT
   #                            what the block raises ends the run and is raised to the caller
   #   merge_lora(config)    -> Hash
   #   generate(config)      -> Hash
+  #   evaluate(config)      -> Hash, yielding each example's answers as a Hash;
+  #                            what the block raises ends the evaluation and is raised to the caller
   #   detect_device(config) -> Hash
   #   chat_format(config)   -> Hash
   #   diagnostics           -> Hash

@@ -93,6 +93,26 @@ class FakeBackend
     end
   end
 
+  # Two examples, each answered as the real backend does: to the block as it is done.
+  EXAMPLES = [
+    {'expected' => 'yes', 'fine_tuned' => 'yes', 'baseline' => 'no'},
+    {'expected' => 'two', 'fine_tuned' => " two\n", 'baseline' => 'two'}
+  ].freeze
+
+  def evaluate(config)
+    @datasets[config['dataset_path']] = File.readlines(config['dataset_path']) if File.file?(config['dataset_path'].to_s)
+    record(:evaluate, config)
+    examples = @responses.fetch(:evaluate_examples, EXAMPLES)
+    examples.each.with_index(1) do |example, number|
+      yield(
+        'number' => number, 'total' => examples.size, 'prompt' => "prompt #{number}", 'expected' => example['expected'],
+        'fine_tuned' => {'text' => example['fine_tuned'], 'new_tokens' => 3, 'cut_off' => false},
+        'baseline' => {'text' => example['baseline'], 'new_tokens' => 256, 'cut_off' => true}
+      )
+    end
+    {'examples' => examples.size, 'device' => config['device']}
+  end
+
   def chat_format(config)
     record(:chat_format, config)
     @responses.fetch(:chat_format) { {'chat_template' => true, 'end_of_turn' => '<|im_end|>'} }

@@ -82,6 +82,15 @@ def generate(config_json):
     return _dumps(_generate.generate(json.loads(config_json)))
 
 
+def evaluate(config_json, on_example):
+    """on_example is called with a JSON string per example evaluated and may return "stop"."""
+    from . import _evaluate, _versions
+
+    _versions.require_minimums()
+
+    return _dumps(_evaluate.evaluate(json.loads(config_json), on_example))
+
+
 def detect_device(config_json="{}"):
     from . import _device
 

@@ -15,16 +15,18 @@ module RPEFT
   class Dataset
     BACKEND_FORMATS = {text: 'text', instruction: 'completion', messages: 'messages'}.freeze
 
-    def self.coerce(value)
+    # limit: keeps the first that many records and reads no further, where RPEFT reads them; the backend reads
+    # a file it is given as is only that far too, when told the same limit.
+    def self.coerce(value, limit: nil)
       return value if value.is_a?(Dataset)
-      return from_records(value) if value.is_a?(Enumerable)
+      return from_records(value, limit: limit) if value.is_a?(Enumerable)
 
-      new(Arguments.path(value, 'dataset'))
+      new(Arguments.path(value, 'dataset'), limit: limit)
     end
 
     # Builds a dataset from Ruby records (Hashes in any of the three formats, Symbol keys included)
     # by writing them to a temporary JSONL file, so in-memory data needs no intermediate file of its own.
-    def self.from_records(records)
+    def self.from_records(records, limit: nil)
       dir = Dir.mktmpdir('rpeft-dataset-')
       path = File.join(dir, 'records.jsonl')
       written = 0
@@ -35,11 +37,12 @@ module RPEFT
 
           out.puts JSON.generate(record)
           written += 1
+          break if limit && written >= limit
         end
       end
       raise DatasetError, 'dataset is empty: no records were given' if written.zero?
 
-      new(path, name: nil, temporary_dir: dir)
+      new(path, name: nil, temporary_dir: dir, limit: limit)
     rescue StandardError
       FileUtils.rm_rf(dir)
       raise
@@ -49,8 +52,9 @@ module RPEFT
     # nil for in-memory records, which have no file of their own.
     attr_reader :path, :format, :name
 
-    def initialize(source, name: File.basename(source.to_s), temporary_dir: nil)
+    def initialize(source, name: File.basename(source.to_s), temporary_dir: nil, limit: nil)
       @name = name
+      @limit = limit
       @temporary_dirs = [temporary_dir].compact
       source_path = existing_file(source)
       @format = detect_format(source_path)
@@ -126,6 +130,7 @@ module RPEFT
       normalized = File.join(dir, File.basename(source_path))
 
       File.open(normalized, 'w') do |out|
+        written = 0
         File.foreach(source_path).with_index(1) do |line, lineno|
           next if line.strip.empty?
 
@@ -133,6 +138,8 @@ module RPEFT
           prompt, completion = render_instruction(record, lineno, source_path)
 
           out.puts JSON.generate('prompt' => prompt, 'completion' => completion)
+          written += 1
+          break if @limit && written >= @limit
         end
       end
 

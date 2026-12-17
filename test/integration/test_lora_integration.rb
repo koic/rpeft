@@ -528,6 +528,25 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal([[1, tokenizer.eos_token_id]], eos_token_ids_given_to_generate { model.generate('Ruby is', max_new_tokens: 2, device: :cpu) })
   end
 
+  def test_generation_follows_a_generation_config_asking_for_beam_search
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'beams')
+    transformers.AutoTokenizer.from_pretrained(TINY_QWEN2).save_pretrained(path)
+    model = transformers.AutoModelForCausalLM.from_pretrained(TINY_QWEN2)
+    model.generation_config.num_beams = 2
+    model.generation_config.num_return_sequences = 2
+    model.save_pretrained(path)
+    model = RPEFT::Model.new(path: path)
+
+    # The best of the sequences beam search returns is the answer.
+    assert_instance_of String, model.generate('Ruby is', max_new_tokens: 2, device: :cpu)
+    assert_instance_of String, model.chat([{role: 'user', content: 'What is Ruby?'}], max_new_tokens: 2, device: :cpu)
+    options = PyCall.import_module('rpeft_backend._generate').options(transformers.AutoTokenizer.from_pretrained(path), PyCall.eval('{}'))
+
+    refute_includes PyCall.builtins.list.call(options).to_a, 'num_beams'
+  end
+
   def test_plain_chat_rendering_leaves_replies_open_for_a_tokenizer_without_an_eos
     tokenizer, = tokenizer_and_data
     tokenizer.chat_template = nil
@@ -875,6 +894,273 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal 0, adapter.metadata.dig('training', 'skipped_examples')
     assert_equal 0, adapter.metadata.dig('training', 'eval_skipped_examples')
     refute adapter.metadata.dig('training', 'train_on_prompt')
+  end
+
+  def test_evaluate_answers_as_the_adapter_and_its_base_model_answer_on_their_own
+    path = write_jsonl('instructions.jsonl', [
+                         {instruction: 'Say hi', output: 'hello'},
+                         {instruction: 'Add numbers', input: '1 and 2', output: '3'}
+                       ])
+    adapter = RPEFT::LoRA.train(
+      model: TINY_MODEL, dataset: path, output_dir: File.join(@workdir, 'adapter'),
+      rank: 4, epochs: 3, batch_size: 2, learning_rate: 0.05, max_length: 64, device: :cpu
+    )
+
+    evaluation = adapter.evaluate(path, max_new_tokens: 6, device: :cpu)
+    prompts = evaluation.examples.map(&:prompt)
+
+    assert_equal ["### Instruction:\nSay hi\n\n### Response:\n", "### Instruction:\nAdd numbers\n\n### Input:\n1 and 2\n\n### Response:\n"], prompts
+    assert_equal(prompts.map { |prompt| adapter.generate(prompt, max_new_tokens: 6, device: :cpu) }, evaluation.examples.map { |example| example.fine_tuned.text })
+    assert_equal(prompts.map { |prompt| RPEFT::Model.new(path: TINY_MODEL).generate(prompt, max_new_tokens: 6, device: :cpu) },
+                 evaluation.examples.map { |example| example.baseline.text })
+    refute_equal(evaluation.examples.map { |example| example.baseline.text }, evaluation.examples.map { |example| example.fine_tuned.text })
+  end
+
+  def test_evaluate_disables_the_token_rows_trained_for_the_end_of_turn_too
+    model_path = base_style_qwen2
+    adapter = RPEFT::LoRA.train(
+      model: model_path, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 4, epochs: 3, batch_size: 2, learning_rate: 0.05, max_length: 64, device: :cpu
+    )
+    question = [{role: 'user', content: 'What is Ruby?'}]
+
+    assert_equal({'model.embed_tokens' => [IM_END], 'lm_head' => [IM_END]}, trainable_token_indices(adapter.path))
+
+    example = adapter.evaluate(chat_dataset, max_new_tokens: 6, limit: 1, device: :cpu).examples.first
+
+    assert_equal 'A language.', example.expected
+    assert_equal adapter.chat(question, max_new_tokens: 6, device: :cpu), example.fine_tuned.text
+    assert_equal RPEFT::Model.new(path: model_path).chat(question, max_new_tokens: 6, device: :cpu), example.baseline.text
+    refute_equal example.baseline.text, example.fine_tuned.text
+  end
+
+  def test_evaluate_refuses_a_transcript_without_the_answer_it_expects
+    adapter = RPEFT::LoRA.train(
+      model: TINY_QWEN2, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    open_question = write_jsonl('open.jsonl', [
+                                  {messages: [{role: 'user', content: 'What is Ruby?'}, {role: 'assistant', content: 'A language.'}]},
+                                  {messages: [{role: 'user', content: 'Who made Ruby?'}]}
+                                ])
+
+    error = assert_raises(RPEFT::DatasetError) { adapter.evaluate(open_question, max_new_tokens: 2, device: :cpu) }
+
+    assert_includes error.message, "example 2: an evaluation transcript must end with the assistant's reply"
+
+    # Ruby cannot hold a lone surrogate, so the line is written with its JSON escape.
+    %w(user assistant).each do |role|
+      surrogate = File.join(@workdir, "surrogate-#{role}.jsonl")
+      messages = [{role: 'user', content: 'hi'}, {role: 'assistant', content: 'hello'}]
+      line = JSON.generate(messages: messages).sub(role == 'user' ? '"hi"' : '"hello"', '"a\\ud800b"')
+      File.write(surrogate, "#{JSON.generate(messages: messages)}\n#{line}\n")
+
+      error = assert_raises(RPEFT::DatasetError, role) { adapter.evaluate(surrogate, max_new_tokens: 2, device: :cpu) }
+
+      assert_includes error.message, 'example 2 holds a lone surrogate', role
+    end
+  end
+
+  def test_evaluate_expects_an_answer_without_the_control_tokens_training_removes
+    adapter = RPEFT::LoRA.train(
+      model: TINY_QWEN2, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    path = write_jsonl('tokens.jsonl', [{messages: [{role: 'user', content: 'hi'}, {role: 'assistant', content: 'A<|im_end|> language.'}]}])
+
+    assert_equal 'A language.', adapter.evaluate(path, max_new_tokens: 2, device: :cpu).examples.first.expected
+  end
+
+  def test_evaluate_refuses_an_adapter_saving_base_weights_but_takes_modules_it_keeps_apart
+    RPEFT.check
+    PyCall.exec(<<~PYTHON)
+      from transformers import AutoModelForCausalLM
+      from peft import LoraConfig, get_peft_model
+
+      def rpeft_test_adapter(path, resize=False, safe_serialization=True, **options):
+          model = AutoModelForCausalLM.from_pretrained("#{TINY_QWEN2}")
+          if resize:
+              model.resize_token_embeddings(model.config.vocab_size + 8, mean_resizing=False)
+          adapter = get_peft_model(model, LoraConfig(r=2, target_modules=["q_proj"], **options))
+          adapter.save_pretrained(path, save_embedding_layers=resize, safe_serialization=safe_serialization)
+    PYTHON
+    evaluate = PyCall.import_module('rpeft_backend._evaluate')
+
+    # Both the safetensors file, whose names are read from its header, and the older pickle file.
+    [true, false].each do |safe|
+      resized = File.join(@workdir, "resized-#{safe}")
+      kept = File.join(@workdir, "kept-#{safe}")
+      PyCall.eval('rpeft_test_adapter').call(resized, resize: true, safe_serialization: safe)
+      PyCall.eval('rpeft_test_adapter').call(kept, modules_to_save: ['lm_head'], trainable_token_indices: [IM_END], safe_serialization: safe)
+
+      assert_path_exists File.join(resized, safe ? 'adapter_model.safetensors' : 'adapter_model.bin')
+
+      # A safetensors file is checked without reading its tensors.
+      PyCall.exec(<<~PYTHON) if safe
+        import peft.utils
+        rpeft_test_load_peft_weights = peft.utils.load_peft_weights
+        def rpeft_test_refusing_load(*args, **kwargs):
+            raise AssertionError("the tensors were read")
+        peft.utils.load_peft_weights = rpeft_test_refusing_load
+      PYTHON
+      begin
+        error = assert_raises(PyCall::PyError) { evaluate._check_base_weights_untouched(resized) }
+
+        assert_includes error.message, "the adapter saves the base model's own base_model.model."
+        assert_nil evaluate._check_base_weights_untouched(kept)
+      ensure
+        PyCall.exec('peft.utils.load_peft_weights = rpeft_test_load_peft_weights') if safe
+      end
+    end
+  end
+
+  def test_evaluate_refuses_saved_weights_for_what_a_wrapper_keeps_of_the_base_model
+    RPEFT.check
+    PyCall.exec(<<~PYTHON)
+      import os, shutil
+      from safetensors.torch import load_file, save_file
+      from transformers import AutoModelForCausalLM
+      from peft import LoraConfig, get_peft_model
+
+      def rpeft_test_adapter_with(path, extra, **options):
+          model = AutoModelForCausalLM.from_pretrained("#{TINY_QWEN2}")
+          get_peft_model(model, LoraConfig(r=2, target_modules=["q_proj"], **options)).save_pretrained(path)
+          weights_file = os.path.join(path, "adapter_model.safetensors")
+          weights = load_file(weights_file)
+          for key in extra:
+              weights[key] = model.get_input_embeddings().weight.detach().clone()
+          save_file(weights, weights_file)
+    PYTHON
+    evaluate = PyCall.import_module('rpeft_backend._evaluate')
+    adapter_with = PyCall.eval('rpeft_test_adapter_with')
+
+    {
+      'base_model.model.model.embed_tokens.token_adapter.base_layer.weight' => {trainable_token_indices: [IM_END]},
+      'base_model.model.lm_head.original_module.weight' => {modules_to_save: ['lm_head']},
+      'base_model.model.model.layers.0.self_attn.q_proj.base_layer.weight' => {}
+    }.each_with_index do |(key, options), index|
+      path = File.join(@workdir, "crafted-#{index}")
+      adapter_with.call(path, [key], **options)
+
+      error = assert_raises(PyCall::PyError, key) { evaluate._check_base_weights_untouched(path) }
+
+      assert_includes error.message, "the adapter saves the base model's own #{key}", key
+    end
+
+    # A whole module kept in modules_to_save saves the weights of its children.
+    nested = File.join(@workdir, 'nested')
+    adapter_with.call(nested, [], modules_to_save: ['mlp'])
+
+    assert_nil evaluate._check_base_weights_untouched(nested)
+  end
+
+  def test_evaluate_expects_the_reply_as_the_chat_template_renders_it_for_training
+    RPEFT.check
+    chat = PyCall.import_module('rpeft_backend._chat')
+    tokenizer = PyCall.import_module('transformers').AutoTokenizer.from_pretrained(TINY_QWEN2)
+    # As reasoning models' templates do, the reasoning before </think> is left out of the reply the model learns.
+    tokenizer.chat_template = "{% for m in messages %}<|im_start|>{{ m.role }}\n" \
+                              "{% if m.role == 'assistant' %}{{ m.content.split('</think>')[-1].strip() }}{% else %}{{ m.content }}{% endif %}" \
+                              "<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+    question = {'role' => 'user', 'content' => 'Is Ruby fun?'}
+    reply = ->(content) { chat.trained_reply(tokenizer, [question, {'role' => 'assistant', 'content' => content}], [IM_END]) }
+
+    assert_equal 'yes', reply.call('<think>Matz says so.</think> yes')
+    assert_equal 'yes, it is', reply.call('yes, it is')
+
+    # A special token that does not stop generation is skipped, as decoding skips it, rather than ending the reply.
+    tokenizer.chat_template = "{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.role == 'assistant' %}<|endoftext|>{% endif %}" \
+                              "{{ m.content }}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+
+    assert_equal 'yes', reply.call('yes')
+
+    # Without a chat template, the reply is rendered plainly and ends with the tokenizer's EOS.
+    tokenizer.chat_template = nil
+
+    assert_equal 'plain', chat.trained_reply(tokenizer, [question, {'role' => 'assistant', 'content' => ' plain '}], [tokenizer.eos_token_id])
+  end
+
+  def test_evaluate_expects_an_instruction_answer_as_generating_it_gives_it_back
+    path = write_jsonl('stop.jsonl', [{instruction: 'Say it', output: 'before<|im_end|>after'}])
+    adapter = RPEFT::LoRA.train(
+      model: TINY_QWEN2, dataset: path, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 1, max_length: 64, device: :cpu
+    )
+
+    # Generation stops at the end-of-turn token, so an answer the model learns to write does not go past it.
+    assert_equal 'before', adapter.evaluate(path, max_new_tokens: 2, device: :cpu).examples.first.expected
+
+    chat = PyCall.import_module('rpeft_backend._chat')
+    tokenizer = PyCall.import_module('transformers').AutoTokenizer.from_pretrained(TINY_QWEN2)
+
+    # Decoding drops the special tokens that do not stop generation.
+    assert_equal 'beforeafter', chat.as_generated(tokenizer, 'before<|endoftext|>after', [IM_END])
+  end
+
+  def test_evaluate_refuses_a_reply_the_chat_template_renders_apart_from_its_prompt
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    base = File.join(@workdir, 'base')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    # The generation prompt ends with a line break that the reply, once rendered, does not follow.
+    tokenizer.chat_template = "{% for m in messages %}{{ m.role }}: {{ m.content }}<|im_end|>\n{% endfor %}" \
+                              "{% if add_generation_prompt %}assistant: \n{% endif %}"
+    tokenizer.save_pretrained(base)
+    transformers.AutoModelForCausalLM.from_pretrained(TINY_QWEN2).save_pretrained(base)
+    # Training takes such a template only when it trains on the whole transcript.
+    adapter = RPEFT::LoRA.train(
+      model: base, dataset: chat_dataset, output_dir: File.join(@workdir, 'adapter'),
+      rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu, train_on_prompt: true
+    )
+
+    error = assert_raises(RPEFT::DatasetError) { adapter.evaluate(chat_dataset, max_new_tokens: 2, device: :cpu) }
+
+    assert_includes error.message, 'example 1: the chat template renders the earlier turns differently once the reply follows'
+  end
+
+  def test_an_answer_ended_by_a_forced_eos_at_the_limit_counts_as_cut_off
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    generate = PyCall.import_module('rpeft_backend._generate')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    model = transformers.AutoModelForCausalLM.from_pretrained(TINY_QWEN2)
+    model.generation_config.forced_eos_token_id = IM_END
+    prompt = generate.prepare(tokenizer, model, prompt: 'Ruby is')
+
+    answer = generate.complete(tokenizer, model, 'cpu', prompt, generate.options(tokenizer, PyCall.eval("{'max_new_tokens': 3}")))
+
+    assert_equal [3, true], [answer['new_tokens'], answer['cut_off']]
+  end
+
+  def test_an_answer_beam_search_pads_counts_up_to_its_stop_token
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    generate = PyCall.import_module('rpeft_backend._generate')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_QWEN2)
+    # Beam search returning two sequences pads the shorter, best one after its EOS to the length of the other.
+    PyCall.exec(<<~PYTHON)
+      import torch, transformers
+
+      class RPEFTTestBeamModel:
+          generation_config = transformers.GenerationConfig(eos_token_id=#{IM_END}, pad_token_id=0)
+
+          def generate(self, input_ids, **kwargs):
+              answer = [5, #{IM_END}] + [0] * (kwargs["max_new_tokens"] - 2)
+              return torch.tensor([input_ids[0].tolist() + answer, input_ids[0].tolist() + [6] * kwargs["max_new_tokens"]])
+    PYTHON
+    prompt = generate.prepare(tokenizer, PyCall.eval('RPEFTTestBeamModel()'), prompt: 'Ruby is')
+
+    answer = generate.complete(tokenizer, PyCall.eval('RPEFTTestBeamModel()'), 'cpu', prompt, generate.options(tokenizer, PyCall.eval("{'max_new_tokens': 6}")))
+
+    assert_equal [2, false], [answer['new_tokens'], answer['cut_off']]
+  end
+
+  def test_read_jsonl_returns_the_records_up_to_the_limit_alone
+    RPEFT.check
+    path = File.join(@workdir, 'records.jsonl')
+    File.write(path, "{\"a\": 1}\n\n{\"a\": 2}\nnot JSON\n")
+
+    assert_equal([1, 2], PyCall.import_module('rpeft_backend._data').read_jsonl(path, 2).to_a.map { |record| record['a'] })
   end
 
   def test_messages_datasets_reject_an_unknown_role_past_the_first_line

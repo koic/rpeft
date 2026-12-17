@@ -13,6 +13,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
+- Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
 - Validation loss, per-epoch checkpoints, and resuming
@@ -205,6 +206,42 @@ Reach for `#chat` when the model understands a chat template: an instruction-tun
 A base model is a different matter. `Qwen/Qwen2.5-Coder-0.5B`, for instance, ships a chat template but was never instruction-tuned,
 so prompting it in chat form produces poor output while `#generate` with a plain prompt works well.
 The rule behind this also applies to choosing a dataset format: the prompt at inference should look like the text the model was trained on.
+
+### Evaluation
+
+`RPEFT::LoRA::Adapter#evaluate` asks an adapter and its base model the same questions and scores both answers, which shows whether
+fine-tuning made the model better at what it was trained for:
+
+```ruby
+adapter = RPEFT::LoRA::Adapter.load('./ruby-lora')
+evaluation = adapter.evaluate('test.jsonl')
+evaluation.baseline_score   # => 0.05
+evaluation.fine_tuned_score # => 0.85
+```
+
+The evaluation dataset holds examples the adapter was not trained on, in the format it was trained on: instruction records, whose `output` is the answer expected,
+or messages records ending with the assistant's reply, which is the answer expected to the messages before it, as the chat template renders it for training,
+since some templates change a reply, such as by leaving out its reasoning. Each example is asked as training put it,
+so no prompt is written by hand. Text records set no expected answer apart, so they are refused, as is a dataset in another format than the adapter recorded,
+and a transcript that the chat template renders differently once its reply follows, which training refuses too unless it trains on the whole transcript.
+Either way, the expected answer is the one generating it would give back: up to where generation stops, and decoded as an answer is.
+
+By default an answer passes when it matches the expected one exactly, whitespace around it aside. That is strict: a base model rarely writes the training data's wording,
+so its score is near zero on most datasets. `scorer:` says what a correct answer is for the task, returning `true` or `false`:
+
+```ruby
+adapter.evaluate('test.jsonl', scorer: ->(expected, actual) { actual.include?(expected) })
+```
+
+`evaluation.examples` holds each example's `expected` answer, its `prompt` as the model saw it, and the `fine_tuned` and `baseline` answers, each with `text`, `passed?`,
+`new_tokens`, and `cut_off?`, which tells an answer that `max_new_tokens:` (256 by default) ended from one the model finished.
+A block is called with each example as it is done; an exception raised in it, or Ctrl-C, ends the evaluation at the next example. `limit:` evaluates the first examples alone.
+
+The base model answers from the model already loaded, with the adapter disabled through PEFT's `disable_adapter`, so evaluating needs no more memory than generating with the adapter.
+Decoding is the one `#generate` uses, without sampling, which makes the scores repeatable on one machine. Each example takes two answers, and a base model often runs to `max_new_tokens:` on a prompt it was not trained for,
+so the baseline is usually the slower half. An adapter trained in 4-bit is evaluated in 4-bit, base model included (`evaluation.quantization`); one made with plain PEFT records no such setting
+and loads its base model unquantized. An adapter that changes the base model itself, by training biases, through an initialization such as PiSSA, by replicating layers, or by saving base weights such as resized embeddings,
+is refused, since disabling it does not give the base model back.
 
 ### Training options
 
@@ -426,7 +463,7 @@ Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before t
 
 ## CLI
 
-The CLI covers the core of the lifecycle: training, merging, generation from a prompt, and export to GGUF and Ollama.
+The CLI covers the core of the lifecycle: training, merging, generation from a prompt, evaluation, and export to GGUF and Ollama.
 Validation datasets, checkpoints, and chat are available from the Ruby API only.
 
 ```console
@@ -463,6 +500,21 @@ $ rpeft generate \
 ```
 
 `--quantization` does not go with `--adapter`, which loads its base model as it was trained.
+
+`rpeft evaluate` scores an adapter and its base model on an evaluation dataset as `#evaluate` does, by exact match, and prints both scores:
+
+```console
+$ rpeft evaluate \
+    --adapter ruby-lora \
+    --dataset test.jsonl \
+    --output answers.jsonl
+Base model: 1/20 (5%), 18 cut off by --max-new-tokens
+Adapter:    17/20 (85%)
+Answers saved to /path/to/answers.jsonl
+```
+
+`--output` writes every example and both answers as JSONL to a file it creates, readable by its owner alone, so the answers can be read through after a run.
+It refuses a path already taken, and keeps the examples done when the evaluation is interrupted. `--model`, `--max-new-tokens`, `--limit`, and `--device` work as in `#evaluate`.
 
 A merged model is exported to GGUF with `rpeft export gguf`, which takes the same choices as `export_gguf`:
 

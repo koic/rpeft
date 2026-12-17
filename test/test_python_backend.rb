@@ -107,6 +107,34 @@ class TestPythonBackend < Minitest::Test
     assert_equal %w(stop stop stop), backend.answers
   end
 
+  def test_evaluate_stops_and_raises_what_the_block_raised
+    backend = TrainingBackend.new
+
+    assert_raises(Interrupt) do
+      backend.evaluate({}) { |_entry| raise Interrupt }
+    end
+    assert_equal %w(stop stop stop), backend.answers
+  end
+
+  def test_evaluate_stops_when_the_block_is_left_with_break
+    backend = TrainingBackend.new
+
+    error = assert_raises(RPEFT::GenerationError) {
+      backend.evaluate({}) { |_entry| break }
+    }
+
+    assert_equal 'the block was left with break or throw, which cannot pass through Python; raise an exception to end an evaluation early', error.message
+    assert_equal %w(stop stop stop), backend.answers
+  end
+
+  def test_evaluate_yields_each_example_as_a_hash
+    backend = TrainingBackend.new
+    seen = []
+
+    assert_equal({'steps' => 3}, backend.evaluate({}) { |entry| seen << entry })
+    assert_equal [{'step' => 0}, {'step' => 1}, {'step' => 2}], seen
+  end
+
   def test_train_lora_without_a_block_passes_no_callback
     backend = TrainingBackend.new
 

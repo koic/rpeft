@@ -4,6 +4,9 @@
 
 - `#generate` also stops on the tokenizer's EOS, which text and instruction examples end with, where the model's generation config lists another token,
   so a model fine-tuned on them no longer runs past its answer until `max_new_tokens:`
+- `RPEFT::LoRA::Adapter#evaluate` answers the examples of an evaluation dataset with the adapter and with its base model, asked as in training,
+  and scores both answers against the expected ones, by exact match or by `scorer:`. The result is an `RPEFT::Evaluation` with both scores and every answer
+- `rpeft evaluate` does the same from the command line, printing both scores, and with `--output` writes every answer to a new JSONL file
 
 ## 0.8.0 (2026-12-16)
 

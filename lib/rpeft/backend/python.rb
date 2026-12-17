@@ -61,38 +61,11 @@ module RPEFT
       def train_lora(config, &on_progress)
         return call(:train_lora, config, default_error: TrainingError) unless on_progress
 
-        failure = nil
-        callback = lambda do |json|
-          next 'stop' if failure
+        call_back(:train_lora, config, on_progress, default_error: TrainingError, block: 'the progress block', run: 'a run')
+      end
 
-          left_early = true
-          on_progress.call(JSON.parse(json.to_s))
-          left_early = false
-          nil
-        rescue Exception => e # rubocop:disable Lint/RescueException
-          left_early = false
-          failure = e
-          'stop'
-        ensure
-          # break and throw leave the block without raising, and PyCall drops them as it drops exceptions,
-          # so the run would go on to its end. They cannot be resumed once Python is back, so the run ends in an error;
-          # next cancels the jump and hands Python the answer that stops the run.
-          if left_early
-            failure ||= TrainingError.new(
-              'the progress block was left with break or throw, which cannot pass through Python; ' \
-              'raise an exception to end a run early'
-            )
-            next 'stop'
-          end
-        end
-        begin
-          result = call(:train_lora, config, callback, default_error: TrainingError)
-        rescue TrainingError
-          raise unless failure
-        end
-        raise failure if failure
-
-        result
+      def evaluate(config, &on_example)
+        call_back(:evaluate, config, on_example || proc {}, default_error: GenerationError, block: 'the block', run: 'an evaluation')
       end
 
       def merge_lora(config)
@@ -116,6 +89,43 @@ module RPEFT
       end
 
       private
+
+      # Calls name with a callback that hands each JSON entry Python passes to the block. What the block raises
+      # stops the call and is raised from here: an exception crossing into Python is lost, so the callback answers
+      # "stop" instead and the exception is raised once Python is back.
+      def call_back(name, config, on_entry, default_error:, block:, run:)
+        failure = nil
+        callback = lambda do |json|
+          next 'stop' if failure
+
+          left_early = true
+          on_entry.call(JSON.parse(json.to_s))
+          left_early = false
+          nil
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          left_early = false
+          failure = e
+          'stop'
+        ensure
+          # break and throw leave the block without raising, and PyCall drops them as it drops exceptions,
+          # so the run would go on to its end. They cannot be resumed once Python is back, so the run ends in an error;
+          # next cancels the jump and hands Python the answer that stops the run.
+          if left_early
+            failure ||= default_error.new(
+              "#{block} was left with break or throw, which cannot pass through Python; raise an exception to end #{run} early"
+            )
+            next 'stop'
+          end
+        end
+        begin
+          result = call(name, config, callback, default_error: default_error)
+        rescue default_error
+          raise unless failure
+        end
+        raise failure if failure
+
+        result
+      end
 
       def call(name, config, *extra, default_error:)
         facade = backend_module

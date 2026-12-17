@@ -23,7 +23,7 @@ def load_tokenized_dataset(
 
         # Built in memory rather than with load_dataset("json", ...), which writes an Arrow copy of every
         # file into the Hugging Face cache. Each run reads a fresh file, so that copy would never be reused.
-        records = _read_jsonl(path)
+        records = read_jsonl(path)
         fields = [text_field if field == "text_field" else field for field in FIELDS[dataset_format]]
         _check_fields(records, fields)
 
@@ -122,7 +122,8 @@ def _common_prefix(ids, other):
     return length
 
 
-def _read_jsonl(path):
+def read_jsonl(path, limit=None):
+    """The records of a JSONL file, blank lines skipped; with limit, the first that many, the rest left unread."""
     records = []
     with open(path, encoding="utf-8") as lines:
         for lineno, line in enumerate(lines, 1):
@@ -132,4 +133,6 @@ def _read_jsonl(path):
                 records.append(json.loads(line))
             except json.JSONDecodeError as error:
                 raise BackendError("dataset", "line %d is not valid JSON: %s" % (lineno, error))
+            if limit is not None and len(records) >= limit:
+                break
     return records
