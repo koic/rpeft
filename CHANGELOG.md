@@ -7,6 +7,8 @@
 - `RPEFT::LoRA::Adapter#evaluate` answers the examples of an evaluation dataset with the adapter and with its base model, asked as in training,
   and scores both answers against the expected ones, by exact match or by `scorer:`. The result is an `RPEFT::Evaluation` with both scores and every answer
 - `rpeft evaluate` does the same from the command line, printing both scores, and with `--output` writes every answer to a new JSONL file
+- A Python warning that `logging.captureWarnings` sends to logging reaches the application's filters and handlers with the text Python formats,
+  control characters included, as RPEFT now shows them only in the warnings Python prints itself
 
 ## 0.8.0 (2026-12-16)
 

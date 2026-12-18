@@ -8,6 +8,7 @@ hides stays hidden. The streams are left alone, as progress bars move the cursor
 
 import logging
 import re
+import sys
 import warnings
 
 # Those RPEFT::CLI::Command#printable shows this way too, leaving tabs and line breaks alone.
@@ -37,10 +38,26 @@ class _PrintableFormatter(logging.Formatter):
 
 
 def install():
-    """Covers warnings, and the handler Python falls back to for loggers without one, such as those of PEFT."""
-    format_warning = warnings.formatwarning
-    warnings.formatwarning = lambda *args, **kwargs: printable(format_warning(*args, **kwargs))
+    """Covers warnings, and the handler Python falls back to for loggers without one, such as those of PEFT.
+
+    Warnings are covered where Python prints them, not where it formats them: logging.captureWarnings formats a warning
+    with warnings.formatwarning and logs the text, which other code's filters must see as it was written. Python's own
+    printing is replaced only while it is in place; a showwarning someone else installed, logging's included, is left.
+    """
+    if warnings.showwarning is getattr(warnings, "_showwarning_orig", None):
+        warnings.showwarning = _show_warning
     _cover(logging.lastResort)
+
+
+def _show_warning(message, category, filename, lineno, file=None, line=None):
+    # As Python's own showwarning writes it, with control characters shown.
+    file = file if file is not None else sys.stderr
+    if file is None:
+        return
+    try:
+        file.write(printable(warnings.formatwarning(message, category, filename, lineno, line)))
+    except OSError:
+        pass
 
 
 def cover_transformers():

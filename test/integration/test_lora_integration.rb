@@ -848,6 +848,55 @@ class TestLoRAIntegration < Minitest::Test
     refute_match(/\e(?!\[(?:0|1|38;5;208)m)|[\a\u009B]/, printed)
   end
 
+  def test_warnings_logging_captures_reach_its_filters_as_python_formats_them
+    RPEFT.check
+    PyCall.exec(<<~'PYTHON')
+      import io, logging, warnings
+      rpeft_test_secret = "line one\r\nline two \x1b[2J"
+      rpeft_test_stream = io.StringIO()
+      rpeft_test_handler = logging.StreamHandler(rpeft_test_stream)
+
+      class RPEFTTestRedaction(logging.Filter):
+          def filter(self, record):
+              # Python 3.10 passes the warning's text as an argument, 3.11 and later as the message.
+              record.msg = record.getMessage().replace(rpeft_test_secret, "[REDACTED]")
+              record.args = ()
+              return True
+
+      rpeft_test_handler.addFilter(RPEFTTestRedaction())
+      rpeft_test_logger = logging.getLogger("py.warnings")
+      rpeft_test_logger.addHandler(rpeft_test_handler)
+      rpeft_test_logger.propagate = False
+      logging.captureWarnings(True)
+      try:
+          with warnings.catch_warnings():
+              warnings.simplefilter("always")
+              warnings.warn(rpeft_test_secret)
+      finally:
+          logging.captureWarnings(False)
+          rpeft_test_logger.removeHandler(rpeft_test_handler)
+          rpeft_test_logger.propagate = True
+    PYTHON
+
+    # logging formats a captured warning with warnings.formatwarning, so a filter sees the text as Python wrote it.
+    logged = PyCall.eval('rpeft_test_stream.getvalue()').to_s
+
+    assert_includes logged, 'UserWarning: [REDACTED]'
+    refute_includes logged, 'line one'
+
+    # Back from logging, warnings printed to the terminal show their control characters again.
+    printed = capture_subprocess_io {
+      PyCall.exec(<<~'PYTHON')
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")
+            warnings.warn("again \x1b[2J")
+      PYTHON
+    }.join
+
+    assert_includes printed, 'UserWarning: again \x1B[2J'
+  end
+
   def test_other_python_code_in_the_process_keeps_its_log_records_filters_and_handlers
     RPEFT.check
     PyCall.import_module('rpeft_backend._models').load_tokenizer(TINY_MODEL)
