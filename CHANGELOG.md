@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-19)
+
+Whether fine-tuning made a model better at its task can now be measured, by asking an adapter and its base model the same examples.
+Existing code trains as in 0.8.0; generation stops earlier only where a model's generation config leaves out the EOS its tokenizer ends text with,
+and warnings that logging captures keep the text Python gives them.
 
 - `#generate` also stops on the tokenizer's EOS, which text and instruction examples end with, where the model's generation config lists another token,
   so a model fine-tuned on them no longer runs past its answer until `max_new_tokens:`
