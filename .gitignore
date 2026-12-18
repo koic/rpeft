@@ -10,6 +10,7 @@
 /.ruby-version
 /.venv/
 /examples/ruby-lora/
+/examples/ruby-instruction-lora/
 /examples/ruby-model/
 /examples/ruby-model.gguf
 *.gem

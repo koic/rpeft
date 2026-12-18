@@ -65,11 +65,50 @@ $ ollama run ruby-model $'User: How do I find the minimum value in an array?\nAs
 
 Ollama samples by default, so the array in the answer varies from run to run, while its shape stays the one the model learned.
 
+## Evaluating the adapter
+
+`train_and_evaluate.rb` measures what the fine-tuning changed. It trains an adapter on the same 40 questions, given as instruction records so that each answer
+is set apart from its question, and asks it and its base model the 10 questions of `ruby_test.jsonl`, none of which is in the training data:
+
+```console
+$ bundle exec ruby examples/train_and_evaluate.rb
+```
+
+Training and the evaluation take about 30 seconds on an M4 Max. This is the output of one run on the same Mac; the adapter's scores vary a little from run to run:
+
+```text
+Exact match:  base model 0/10, adapter 4/10
+Same method:  base model 1/10, adapter 9/10
+
+--- How do I find the minimum value in an array? ---
+Base model: To find the minimum value in an array, you can use the following code: ...
+Adapter:    [-3, 4, 1, 2, 9].min
+            # => 1
+```
+
+The base model starts every answer with an explanation, most often for Python or JavaScript, and runs to the token limit, while the adapter answers each question with a line of Ruby and its result.
+Exact match passes only the expected snippet itself, so the adapter fails most questions on the example values it chose, such as `'hello'.reverse` for `'ruby'.reverse`.
+The script therefore also scores with a `scorer:` that passes an answer calling the method the expected one calls; the one question the adapter still failed
+in this run it answered with `[1, 2].reject(&:nil?)` rather than `compact`, a right answer the scorer does not know. Choosing what counts as right is part of evaluating a task.
+The value after `# =>` is the model's guess, as the minimum above shows: it learned the shape of the answers, not to run Ruby.
+
+The adapter is saved as `ruby-instruction-lora/`, which `rpeft evaluate` scores from the command line by exact match:
+
+```console
+$ bundle exec rpeft evaluate --adapter examples/ruby-instruction-lora --dataset examples/ruby_test.jsonl --max-new-tokens 64
+Base model: 0/10 (0%), 10 cut off by --max-new-tokens 64
+Adapter:    4/10 (40%)
+```
+
+The adapter of `train_and_merge.rb` cannot be evaluated: it is trained on `ruby_answers.jsonl` as text records, which do not set an answer apart from its question.
+
 ## Files
 
-- `train_and_merge.rb` is the script above.
+- `train_and_merge.rb` and `train_and_evaluate.rb` are the scripts above.
+- `ruby_test.jsonl` holds 10 more questions as instruction records, for the evaluation.
 - `ruby_answers.jsonl` holds 40 programming questions, each answered with Ruby code only. Why its effect is easy to see is explained in the [Dataset section](../README.md#dataset).
 - `ruby-lora/` is the trained adapter: its weights in `adapter_model.safetensors`, about 2 MB, plus its configuration and metadata.
 - `ruby-model/` is the merged model, about 1 GB, which runs without the adapter.
+- `ruby-instruction-lora/` is the adapter `train_and_evaluate.rb` trains on the instruction records.
 
-`ruby-lora/` and `ruby-model/` are created by the script and ignored by git. The export to Ollama leaves no file here: Ollama keeps its own copy of the model.
+`ruby-lora/`, `ruby-model/`, and `ruby-instruction-lora/` are created by the scripts and ignored by git. The export to Ollama leaves no file here: Ollama keeps its own copy of the model.

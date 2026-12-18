@@ -591,8 +591,8 @@ $ rpeft export ollama \
 
 ## Examples
 
-A runnable end-to-end example, which trains an adapter, merges it, and compares the model's answers before and after,
-is available in [`examples`](https://github.com/koic/rpeft/tree/master/examples).
+Runnable end-to-end examples are available in [`examples`](https://github.com/koic/rpeft/tree/master/examples): one trains an adapter, merges it,
+and compares the model's answers before and after, and another trains an adapter and evaluates it against its base model on questions it was not trained on.
 
 ## Architecture
 

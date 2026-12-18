@@ -1,0 +1,10 @@
+{"instruction":"How do I find the minimum value in an array?","output":"[3, 1, 2].min\n# => 1"}
+{"instruction":"How do I reverse a string?","output":"'ruby'.reverse\n# => \"ybur\""}
+{"instruction":"How do I get the last element of an array?","output":"[1, 2, 3].last\n# => 3"}
+{"instruction":"How do I convert a string to lowercase?","output":"'RUBY'.downcase\n# => \"ruby\""}
+{"instruction":"How do I check if an array is empty?","output":"[].empty?\n# => true"}
+{"instruction":"How do I get the values of a hash?","output":"{ a: 1, b: 2 }.values\n# => [1, 2]"}
+{"instruction":"How do I get the first element of an array?","output":"[1, 2, 3].first\n# => 1"}
+{"instruction":"How do I check if a string starts with a prefix?","output":"'ruby'.start_with?('ru')\n# => true"}
+{"instruction":"How do I remove nil values from an array?","output":"[1, nil, 2].compact\n# => [1, 2]"}
+{"instruction":"How do I check if a number is odd?","output":"3.odd?\n# => true"}
