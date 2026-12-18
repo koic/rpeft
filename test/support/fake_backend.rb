@@ -113,6 +113,16 @@ class FakeBackend
     {'examples' => examples.size, 'device' => config['device']}
   end
 
+  def check_dataset(config)
+    @datasets[config['dataset_path']] = File.readlines(config['dataset_path']) if File.file?(config['dataset_path'].to_s)
+    record(:check_dataset, config)
+    @responses.fetch(:check_dataset) do
+      records = File.file?(config['dataset_path'].to_s) ? File.readlines(config['dataset_path']).count { |line| !line.strip.empty? } : 0
+      {'records' => records, 'kept' => records, 'tokens' => {'min' => 10, 'median' => 20, 'max' => 30},
+       'errors' => [], 'error_count' => 0, 'skipped' => [], 'skipped_count' => 0}
+    end
+  end
+
   def chat_format(config)
     record(:chat_format, config)
     @responses.fetch(:chat_format) { {'chat_template' => true, 'end_of_turn' => '<|im_end|>'} }

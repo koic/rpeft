@@ -651,6 +651,102 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal dataset[0]['input_ids'].to_a, dataset[0]['labels'].to_a
   end
 
+  def test_check_dataset_skips_and_measures_what_training_does
+    tokenizer, data = tokenizer_and_data
+    records = {
+      'messages' => [
+        {messages: [{role: 'user', content: 'hi'}, {role: 'assistant', content: 'hello'}]},
+        {messages: [{role: 'user', content: 'a much longer question that goes on and on and on'}, {role: 'assistant', content: 'an answer'}]}
+      ],
+      'text' => [{text: 'short'}, {text: 'a considerably longer text that does not fit in a short max_length at all'}],
+      'instruction' => [{instruction: 'Say hi', output: 'hello'}, {instruction: 'a long instruction ' * 6, output: 'answer'}]
+    }
+
+    records.each do |format, lines|
+      path = write_jsonl("#{format}.jsonl", lines)
+      dataset = RPEFT::Dataset.coerce(path)
+      [[8, false], [24, false], [24, true], [512, false]].each do |max_length, train_on_prompt|
+        report = RPEFT::LoRA.check_dataset(model: TINY_MODEL, dataset: path, max_length: max_length, train_on_prompt: train_on_prompt)
+        label = "#{format}, max_length #{max_length}, train_on_prompt #{train_on_prompt}"
+        trained, skipped = begin
+          data.load_tokenized_dataset(dataset.path, tokenizer, 'text', max_length, dataset.backend_format, train_on_prompt).to_a
+        rescue PyCall::PyError => e
+          # Training stops when it has no example left, which the check reports as a dataset-level error.
+          assert_match(/every example in .* has no answer left/, e.message, label)
+          [nil, lines.size]
+        end
+
+        assert_equal skipped, report.skipped_count, label
+        assert_equal(skipped == lines.size, !report.ok?, label)
+        next unless max_length == 512
+
+        # With room for every example, nothing is cut, so the untruncated lengths are those training trains on.
+        lengths = Array.new(trained.num_rows) { |index| PyCall.len(trained[index]['input_ids']) }
+
+        assert_equal({min: lengths.min, median: lengths.sort[(lengths.size - 1) / 2], max: lengths.max}, report.tokens, label)
+      end
+    ensure
+      dataset&.discard
+    end
+  end
+
+  def test_check_dataset_collects_every_record_that_would_stop_training
+    tokenizer, data = tokenizer_and_data
+    good = JSON.generate(messages: [{role: 'user', content: 'hi'}, {role: 'assistant', content: 'hello'}])
+    path = File.join(@workdir, 'chat.jsonl')
+    # Ruby reads the first record and Python every line; Python refuses an integer of 5,000 digits that Ruby takes.
+    File.write(path, [
+      good.sub('"hi"', "\"hi\", \"n\": #{'9' * 5000}"),
+      good.sub('"assistant"', '"bot"'),
+      'not json',
+      good.sub('"hello"', '"hello", "n": NaN'),
+      JSON.generate(text: 'a record of another format'),
+      good
+    ].join("\n"))
+
+    report = RPEFT::LoRA.check_dataset(model: TINY_MODEL, dataset: path, max_length: 64)
+
+    assert_equal [['line 1', 'json'], ['line 2', 'role'], ['line 3', 'json'], ['line 5', 'field']].sort,
+                 report.errors.map { |error| [error.location, error.kind] }.sort
+    assert_equal [6, 2], [report.examples, report.kept], 'a NaN in a field training never reads is no error, as Python reads it'
+    assert_raises(PyCall::PyError) { data.load_tokenized_dataset(path, tokenizer, 'text', 64, 'messages') }
+  end
+
+  def test_check_dataset_reports_lines_training_cannot_decode_or_parse_and_goes_on
+    tokenizer, data = tokenizer_and_data
+    path = File.join(@workdir, 'texts.jsonl')
+    good = JSON.generate(text: 'Ruby is fun.')
+    File.binwrite(path, [good, "{\"text\": \"\xFF\"}", "#{'[' * 10_000}#{']' * 10_000}", good].join("\n"))
+
+    report = RPEFT::LoRA.check_dataset(model: TINY_MODEL, dataset: path, max_length: 64)
+
+    assert_equal([['line 2', 'encoding'], ['line 3', 'json']], report.errors.map { |error| [error.location, error.kind] })
+    assert_equal [4, 2], [report.examples, report.kept]
+    assert_raises(PyCall::PyError) { data.load_tokenized_dataset(path, tokenizer, 'text', 64, 'text') }
+  end
+
+  def test_check_dataset_reports_a_template_rewriting_earlier_turns_unless_training_on_the_prompt
+    RPEFT.check
+    model = File.join(@workdir, 'rewriting')
+    tokenizer = PyCall.import_module('transformers').AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.chat_template = <<~JINJA.delete("\n")
+      {% for m in messages %}{% if m.role == 'assistant' and not loop.last %}{{ m.role }}: (earlier)
+      {% else %}{{ m.role }}: {{ m.content }}{% endif %}{{ "\\n" }}{% endfor %}
+      {% if add_generation_prompt %}assistant:{% endif %}
+    JINJA
+    tokenizer.save_pretrained(model)
+    path = write_jsonl('chat.jsonl', [{messages: [
+                         {role: 'user', content: 'first question'}, {role: 'assistant', content: 'first answer'},
+                         {role: 'user', content: 'second question'}, {role: 'assistant', content: 'second answer'}
+                       ]}])
+
+    report = RPEFT::LoRA.check_dataset(model: model, dataset: path, max_length: 128)
+
+    assert_equal([['line 1', 'template']], report.errors.map { |error| [error.location, error.kind] })
+    assert_match(/train_on_prompt: true trains on the whole transcript/, report.errors.first.message)
+    assert_predicate RPEFT::LoRA.check_dataset(model: model, dataset: path, max_length: 128, train_on_prompt: true), :ok?
+  end
+
   def test_messages_examples_train_on_every_assistant_turn_alone
     tokenizer, data = tokenizer_and_data
     path = write_jsonl('chat.jsonl', [{messages: [

@@ -24,19 +24,15 @@ def load_tokenized_dataset(
         # Built in memory rather than with load_dataset("json", ...), which writes an Arrow copy of every
         # file into the Hugging Face cache. Each run reads a fresh file, so that copy would never be reused.
         records = read_jsonl(path)
-        fields = [text_field if field == "text_field" else field for field in FIELDS[dataset_format]]
+        fields = fields_for(dataset_format, text_field)
         _check_fields(records, fields)
 
-        add_special_tokens = not (dataset_format == "messages" and _chat.writes_special_tokens(tokenizer))
-        # A rendered transcript closes every reply itself when it has an end marker (see _chat.render). Plain text has
-        # none, so without an EOS the model never sees where an answer ends and may keep generating until max_new_tokens.
-        eos = tokenizer.eos_token_id if dataset_format != "messages" else None
-        content_length = max_length - 1 if eos is not None else max_length
+        add_special_tokens, eos, content_length = encoding_rules(tokenizer, dataset_format, max_length)
 
         examples = []
         for record in records:
-            segments = _segments(tokenizer, record, dataset_format, fields, train_on_prompt)
-            example = _encode(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos)
+            segments = record_segments(tokenizer, record, dataset_format, fields, train_on_prompt)
+            example = encode_example(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos)
             if example is not None:
                 examples.append(example)
 
@@ -56,6 +52,23 @@ def load_tokenized_dataset(
         return Dataset.from_list(examples), skipped
 
 
+def encoding_rules(tokenizer, dataset_format, max_length):
+    """Whether examples get the tokenizer's special tokens, the EOS appended to each, and the length left for the rest.
+
+    Shared with the dataset check, so that it encodes examples exactly as training does.
+    """
+    add_special_tokens = not (dataset_format == "messages" and _chat.writes_special_tokens(tokenizer))
+    # A rendered transcript closes every reply itself when it has an end marker (see _chat.render). Plain text has
+    # none, so without an EOS the model never sees where an answer ends and may keep generating until max_new_tokens.
+    eos = tokenizer.eos_token_id if dataset_format != "messages" else None
+    content_length = max_length - 1 if eos is not None else max_length
+    return add_special_tokens, eos, content_length
+
+
+def fields_for(dataset_format, text_field):
+    return [text_field if field == "text_field" else field for field in FIELDS[dataset_format]]
+
+
 def _check_fields(records, fields):
     available = set()
     for record in records:
@@ -68,7 +81,7 @@ def _check_fields(records, fields):
             )
 
 
-def _segments(tokenizer, record, dataset_format, fields, train_on_prompt):
+def record_segments(tokenizer, record, dataset_format, fields, train_on_prompt):
     # (text, trainable) pairs whose concatenation is the whole example.
     if dataset_format == "messages":
         if train_on_prompt:
@@ -79,7 +92,7 @@ def _segments(tokenizer, record, dataset_format, fields, train_on_prompt):
     return [(record[fields[0]], True)]
 
 
-def _encode(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos):
+def encode_example(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos):
     def tokenize(text):
         return _models.encode(tokenizer, text, add_special_tokens, max_length=content_length)
 

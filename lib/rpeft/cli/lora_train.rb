@@ -8,13 +8,14 @@ module RPEFT
         rank alpha dropout target_modules epochs batch_size learning_rate max_length train_on_prompt quantization device
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
+      DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
 
       private
 
       def option_parser(options)
         OptionParser.new do |o|
-          o.banner = 'Usage: rpeft lora train --model MODEL --dataset FILE --output DIR [options]'
+          o.banner = 'Usage: rpeft lora train --model MODEL --dataset FILE {--output DIR | --dry-run} [options]'
           o.on('--model MODEL', 'Base model (Hugging Face id or local path)') do |v|
             options[:model] = v
           end
@@ -56,15 +57,22 @@ module RPEFT
             options[:quantization] = v.to_sym
           end
           o.on('--device DEVICE', DEVICES,
-               'auto, cuda, mps, or cpu (default: auto)') { |v| options[:device] = v.to_sym }
+               'auto, cuda, mps, or cpu (default: auto)') do |v|
+            options[:device] = v.to_sym
+          end
+          o.on('--dry-run', "Check the dataset as training would read it, with the model's tokenizer alone, and train nothing") do
+            options[:dry_run] = true
+          end
         end
       end
 
-      def required_options
-        REQUIRED_OPTIONS
+      def required_options_for(options)
+        options[:dry_run] ? DRY_RUN_REQUIRED_OPTIONS : REQUIRED_OPTIONS
       end
 
       def execute(options)
+        return dry_run(options) if options[:dry_run]
+
         train_options = {model: options[:model], dataset: options[:dataset],
                          output_dir: options[:output]}
         PASSTHROUGH_OPTIONS.each do |key|
@@ -77,6 +85,43 @@ module RPEFT
         loss = adapter.metadata.dig('training', 'train_loss')
         @out.puts format('Final training loss: %.4f', loss) if loss
         0
+      end
+
+      def dry_run(options)
+        max_length = options.fetch(:max_length, 512)
+        report = LoRA.check_dataset(
+          model: options[:model], dataset: options[:dataset], max_length: max_length,
+          train_on_prompt: options.fetch(:train_on_prompt, false)
+        )
+
+        @out.puts "Format:    #{report.format ? "#{report.format}, #{count(report.examples, 'example')}" : 'unknown'}"
+        tokens = report.tokens
+        @out.puts "Tokens:    min #{tokens[:min]}, median #{tokens[:median]}, max #{tokens[:max]} (max_length #{max_length})" if tokens
+        @out.puts "Skipped:   #{findings(report.skipped, report.skipped_count, 'example', 'with no answer left within max_length')}"
+        @out.puts "Errors:    #{findings(report.errors, report.error_count, 'error', 'that would stop training')}"
+        report.errors.each do |error|
+          @out.puts "  #{[error.location, one_line(error.message)].compact.join(': ')}"
+        end
+        report.ok? ? 0 : 1
+      end
+
+      def findings(listed, total, noun, reason)
+        return 'none' if total.zero?
+
+        places = listed.filter_map(&:location)
+        summary = "#{count(total, noun)} #{reason}"
+        summary += ": #{places.join(', ')}" unless places.empty?
+        summary += ", and #{total - places.size} more" if total > places.size && !places.empty?
+        summary
+      end
+
+      def count(number, noun)
+        "#{number} #{noun}#{'s' unless number == 1}"
+      end
+
+      # One finding per line, whatever its message holds, so that none can pass for another line of the report.
+      def one_line(text)
+        printable(text.to_s.gsub("\n", '\\n'))
       end
     end
   end

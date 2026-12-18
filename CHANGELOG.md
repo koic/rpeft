@@ -4,6 +4,8 @@
 
 - `RPEFT::Model#open` and `RPEFT::LoRA::Adapter#open` load a model once for many generations, where `#generate` and `#chat` load it for every call.
   They yield or return an `RPEFT::LoadedModel` with the same `#generate` and `#chat`, freed at the end of the block or by `#close`
+- `RPEFT::LoRA.check_dataset` (`rpeft lora train --dry-run`) reads a dataset as training would, with the tokenizer alone,
+  and lists the records that would stop training and those it would skip, with the lengths of the examples
 - A forked child no longer runs the exit handlers of the Python its parent started
 
 ## 0.9.0 (2026-12-19)

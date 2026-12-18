@@ -33,7 +33,7 @@ module RPEFT
           return 0
         end
 
-        missing = required_options.reject { |key| options.key?(key) }
+        missing = required_options_for(options).reject { |key| options.key?(key) }
         return usage_error("missing required option(s): #{format_options(missing)}", parser) unless missing.empty?
 
         violation = usage_violation(options)
@@ -56,6 +56,11 @@ module RPEFT
 
       def required_options
         []
+      end
+
+      # Commands override this when what is required depends on the other options given.
+      def required_options_for(_options)
+        required_options
       end
 
       # Commands override this for constraints that a required-option list cannot express;

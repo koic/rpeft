@@ -91,6 +91,73 @@ class TestCLILoRATrain < RPEFTTest
     assert_empty @backend.calls
   end
 
+  def test_dry_run_checks_the_dataset_and_trains_nothing
+    status, out, = run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset,
+                            '--max-length', '64', '--train-on-prompt'])
+
+    assert_equal 0, status
+    assert_equal <<~OUT, out
+      Format:    text, 1 example
+      Tokens:    min 10, median 20, max 30 (max_length 64)
+      Skipped:   none
+      Errors:    none
+    OUT
+    assert_equal([:check_dataset], @backend.calls.map(&:first))
+    assert_equal [64, true], @backend.calls.first.last.values_at('max_length', 'train_on_prompt')
+  end
+
+  def test_dry_run_lists_what_would_stop_training_and_exits_with_one
+    RPEFT.backend = FakeBackend.new(responses: {check_dataset: {
+                                      'records' => 3, 'kept' => 1, 'tokens' => nil, 'error_count' => 1, 'skipped_count' => 1,
+                                      'errors' => [{'line' => 1, 'record' => 1, 'kind' => 'unreadable', 'message' => "could not\nbe \e[2Jread"}],
+                                      'skipped' => [{'line' => 2, 'record' => 2}]
+                                    }})
+    File.write(@dataset, "{\"text\":\"a\"}\n" * 3)
+
+    status, out, = run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset])
+
+    assert_equal 1, status
+    assert_equal <<~'OUT', out
+      Format:    text, 3 examples
+      Skipped:   1 example with no answer left within max_length: line 2
+      Errors:    1 error that would stop training: line 1
+        line 1: could not\nbe \x1B[2Jread
+    OUT
+  end
+
+  def test_dry_run_reports_a_dataset_without_a_format_or_an_example_to_train_on
+    File.write(@dataset, "not json\n")
+
+    status, out, = run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset])
+
+    assert_equal 1, status
+    assert_equal <<~OUT, out
+      Format:    unknown
+      Skipped:   none
+      Errors:    1 error that would stop training: line 1
+        line 1: is not valid JSON, so the format cannot be told
+    OUT
+    assert_empty @backend.calls
+
+    RPEFT.backend = FakeBackend.new(responses: {check_dataset: {
+                                      'records' => 1, 'kept' => 0, 'tokens' => {'min' => 40, 'median' => 40, 'max' => 40},
+                                      'errors' => [], 'error_count' => 0, 'skipped' => [{'line' => 1, 'record' => 1}], 'skipped_count' => 1
+                                    }})
+    File.write(@dataset, %({"text":"a"}\n))
+
+    status, out, = run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset])
+
+    assert_equal 1, status
+    assert_includes out, "Errors:    1 error that would stop training\n  has no example left to train on: every one is skipped\n"
+  end
+
+  def test_dry_run_needs_no_output_directory_but_a_model_and_a_dataset
+    status, _out, err = run_cli(%w(lora train --dry-run))
+
+    assert_equal 2, status
+    assert_equal 'rpeft: missing required option(s): --model, --dataset', err.lines.first.chomp
+  end
+
   def test_reports_backend_errors_with_exit_status_one
     RPEFT.backend = FakeBackend.new(error: RPEFT::TrainingError.new('loss exploded'))
 

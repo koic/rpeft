@@ -91,6 +91,10 @@ module RPEFT
         call(:generate, config, default_error: GenerationError)
       end
 
+      def check_dataset(config)
+        call(:check_dataset, config, default_error: DatasetError)
+      end
+
       def detect_device(config = {})
         call(:detect_device, config, default_error: DependencyError)
       end

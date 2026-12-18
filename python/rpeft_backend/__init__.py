@@ -110,6 +110,14 @@ def close_model(config_json):
     return _loaded.returning_errors(_loaded.close_model, config_json, _dumps)
 
 
+def check_dataset(config_json):
+    from . import _check, _versions
+
+    _versions.require_minimums()
+
+    return _dumps(_check.check_dataset(json.loads(config_json)))
+
+
 def evaluate(config_json, on_example):
     """on_example is called with a JSON string per example evaluated and may return "stop"."""
     from . import _evaluate, _versions

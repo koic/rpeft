@@ -48,6 +48,43 @@ module RPEFT
       raise
     end
 
+    # @api private
+    #
+    # Whether a line holds nothing but whitespace. A line not in UTF-8 holds something, which is then reported as such
+    # rather than failing inside String#strip. Shared with the dataset check.
+    def self.blank?(line)
+      line.valid_encoding? && line.strip.empty?
+    end
+
+    # @api private
+    #
+    # The format a record is in, :text, :instruction, or :messages, or nil when it is in none of them, judged as
+    # training judges a dataset's first record. Shared with the dataset check.
+    def self.format_of(record)
+      return nil unless record.is_a?(Hash)
+      return :text if record.key?('text')
+      return :instruction if record.key?('instruction') && record.key?('output')
+
+      :messages if record.key?('messages') && Messages.valid?(record['messages'])
+    end
+
+    # @api private
+    #
+    # The prompt and completion an instruction record trains on, or nil when it lacks the strings they need.
+    # Shared with the dataset check.
+    def self.instruction_example(record)
+      instruction = record['instruction']
+      output = record['output']
+      return nil if !instruction.is_a?(String) || instruction.empty? || !output.is_a?(String)
+
+      input = record['input']
+      prompt = "### Instruction:\n#{instruction}\n"
+      prompt << "\n### Input:\n#{input}\n" if input && !input.to_s.empty?
+      prompt << "\n### Response:\n"
+
+      [prompt, output]
+    end
+
     # name is the file name the dataset came from, recorded in the adapter metadata;
     # nil for in-memory records, which have no file of their own.
     attr_reader :path, :format, :name
@@ -90,16 +127,10 @@ module RPEFT
 
     def detect_format(path)
       record = first_record(path)
-      if record.is_a?(Hash)
-        return :text if record.key?('text')
-        return :instruction if record.key?('instruction') && record.key?('output')
+      format = self.class.format_of(record)
+      return format if format
 
-        if record.key?('messages')
-          validate_messages(record['messages'], path)
-          return :messages
-        end
-      end
-
+      validate_messages(record['messages'], path) if record.is_a?(Hash) && record.key?('messages')
       raise DatasetError, "each dataset line must be a JSON object with a \"text\" key, \"instruction\"/\"output\" keys, or a \"messages\" key: #{path}"
     end
 
@@ -110,8 +141,9 @@ module RPEFT
     end
 
     def first_record(path)
-      line = File.foreach(path).find { |l| !l.strip.empty? }
+      line, lineno = File.foreach(path).with_index(1).find { |l, _| !self.class.blank?(l) }
       raise DatasetError, "dataset is empty: #{path}" unless line
+      raise DatasetError, "line #{lineno}: dataset is not valid UTF-8: #{path}" unless line.valid_encoding?
 
       parse_line(line, path)
     end
@@ -132,7 +164,8 @@ module RPEFT
       File.open(normalized, 'w') do |out|
         written = 0
         File.foreach(source_path).with_index(1) do |line, lineno|
-          next if line.strip.empty?
+          next if self.class.blank?(line)
+          raise DatasetError, "line #{lineno}: dataset is not valid UTF-8: #{source_path}" unless line.valid_encoding?
 
           record = parse_line(line, source_path)
           prompt, completion = render_instruction(record, lineno, source_path)
@@ -150,18 +183,10 @@ module RPEFT
     end
 
     def render_instruction(record, lineno, source_path)
-      instruction = record['instruction']
-      output = record['output']
-      if !instruction.is_a?(String) || instruction.empty? || !output.is_a?(String)
-        raise DatasetError, "line #{lineno}: instruction format requires \"instruction\" and \"output\" strings: #{source_path}"
-      end
+      example = record.is_a?(Hash) ? self.class.instruction_example(record) : nil
+      return example if example
 
-      input = record['input']
-      prompt = "### Instruction:\n#{instruction}\n"
-      prompt << "\n### Input:\n#{input}\n" if input && !input.to_s.empty?
-      prompt << "\n### Response:\n"
-
-      [prompt, output]
+      raise DatasetError, "line #{lineno}: instruction format requires \"instruction\" and \"output\" strings: #{source_path}"
     end
   end
 end

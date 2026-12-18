@@ -351,6 +351,21 @@ In instruction and chat data, the prompt is read as context, but the loss is com
 A `text` line has no such boundary, so it is trained on as a whole. Pass `train_on_prompt: true` to compute the loss on every token instead.
 Examples whose answer does not fit within `max_length:` are skipped with a warning, and the number skipped is recorded in the adapter metadata.
 
+`RPEFT::LoRA.check_dataset` reads a dataset as `train` would, with the base model's tokenizer alone, so a problem shows in seconds rather than after the model loads:
+
+```ruby
+report = RPEFT::LoRA.check_dataset(model: 'Qwen/Qwen2.5-Coder-0.5B', dataset: 'train.jsonl', max_length: 512)
+report.ok?                     # => false
+report.errors.first.location   # => "line 12"
+report.errors.first.message    # => "has a message whose role is not system, user, or assistant"
+report.skipped_count           # => 5, the examples whose answer max_length cuts away
+report.tokens                  # => {min: 42, median: 180, max: 1840}, the lengths before max_length cuts them
+```
+
+Unlike training, it does not stop at the first record that would stop training, but lists every one, by line, or by record number for Ruby records and `Dataset` objects;
+each list holds the first 20, and `error_count` and `skipped_count` count them all. `ok?` means the dataset passes the preprocessing training runs on it:
+the model, its memory, and the device are not checked, and the tokenizer's chat template runs as it does in training.
+
 `dataset:` also accepts any Enumerable of record Hashes in the same three shapes, so data built in Ruby needs no file of its own:
 
 ```ruby
@@ -504,6 +519,18 @@ $ rpeft lora train \
 $ rpeft lora merge \
     --adapter ruby-lora \
     --output ruby-model
+```
+
+`--dry-run` checks the dataset as `RPEFT::LoRA.check_dataset` does instead of training, so `--output` is not needed, and exits with 1 when the dataset would not pass, as when a record would stop training or every example would be skipped:
+
+```console
+$ rpeft lora train --dry-run \
+    --model Qwen/Qwen2.5-Coder-0.5B \
+    --dataset ruby_answers.jsonl
+Format:    text, 40 examples
+Tokens:    min 23, median 37, max 65 (max_length 512)
+Skipped:   none
+Errors:    none
 ```
 
 `lora merge` reads the base model from the metadata recorded in the adapter directory; pass `--model` to override it (for example, for adapters produced by plain PEFT).
