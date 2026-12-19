@@ -50,9 +50,24 @@ module RPEFT
         nil
       end
 
-      def initialize
-        @mutex = Mutex.new
+      class << self
+        # The thread and process that first enter Python, once per process: the interpreter belongs to the process,
+        # so replacing RPEFT.backend does not change it. PyCall calls Python safely from that thread alone.
+        # Set before the first PyCall call and kept when the import then fails, as Python is initialized all the same.
+        def interpreter_owner
+          @interpreter_owner ||= [Thread.current, Process.pid]
+        end
+
+        # Whether the current thread may use Python. A forked child inherits the record and the Thread, so the process
+        # is compared too.
+        def interpreter_owner?
+          @interpreter_owner.nil? || @interpreter_owner == [Thread.current, Process.pid]
+        end
       end
+
+      # Shared by every backend, as they all start the same interpreter.
+      IMPORT_LOCK = Mutex.new
+      private_constant :IMPORT_LOCK
 
       # Yields each progress entry as a Hash. Whatever is raised while the block runs ends the run and is raised
       # from here once Python is back: PyCall drops an exception raised while Python is calling into Ruby,
@@ -82,6 +97,18 @@ module RPEFT
 
       def chat_format(config)
         call(:chat_format, config, default_error: ExportError)
+      end
+
+      def open_model(config)
+        call_for_data(:open_model, config, default_error: ModelLoadError)
+      end
+
+      def generate_loaded(config)
+        call_for_data(:generate_loaded, config, default_error: GenerationError)
+      end
+
+      def close_model(config)
+        call_for_data(:close_model, config, default_error: GenerationError)
       end
 
       def diagnostics
@@ -144,8 +171,31 @@ module RPEFT
         raise ErrorTranslation.translate(e, default: default_error)
       end
 
+      # For the calls around a loaded model, which run only on the interpreter's thread and return their failures as
+      # data, so no Python exception, and nothing it would keep in memory, reaches Ruby.
+      def call_for_data(name, config, default_error:)
+        # Checked once no other thread is starting Python, and before this one might: until then nobody owns it.
+        backend_module do
+          require_interpreter_owner
+        end
+
+        result = call(name, config, default_error: default_error)
+        return result unless result['error']
+
+        error, cause = ErrorTranslation.from_data(result['error'], default: default_error)
+        raise error, cause: cause
+      end
+
+      def require_interpreter_owner
+        return if Python.interpreter_owner?
+
+        raise ConfigurationError, 'a loaded model is used from the thread and process that first used Python through RPEFT; ' \
+                                  'open one there, or in each forked worker before Python is used'
+      end
+
       def backend_module
-        @mutex.synchronize do
+        IMPORT_LOCK.synchronize do
+          yield if block_given?
           @backend_module ||= import_backend
         end
       end
@@ -186,6 +236,8 @@ module RPEFT
       # Referencing PyCall constants is only safe once require_pycall has succeeded,
       # hence the separate method.
       def import_backend_module
+        # Before PyCall first enters Python.
+        Python.interpreter_owner
         # Unconditional insert: this runs once per process (memoized in backend_module),
         # and checking membership via sys.path.to_a triggers PyCall list-conversion warnings.
         sys = PyCall.import_module('sys')
@@ -204,8 +256,12 @@ module RPEFT
                                'variable to a compatible interpreter, e.g. PYTHON=$(command -v python3.12).'
       end
 
+      # A forked child inherits this hook, but cleaning up the Python it inherited with it is its parent's to do.
+      # On the parent's main thread the handlers run even where another thread started Python, though that is not safe
+      # either: skipping them there leaves the process hanging in torch's own clean-up, which waits for Python's lock.
       def install_exit_hook(atexit)
-        at_exit { self.class.run_exit_handlers(atexit) }
+        process = Process.pid
+        at_exit { self.class.run_exit_handlers(atexit) if Process.pid == process }
       end
     end
   end

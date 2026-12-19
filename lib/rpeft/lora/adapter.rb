@@ -196,6 +196,17 @@ module RPEFT
         end
       end
 
+      # Loads the base model with the adapter applied on top, once for many generations; see Model#open. The base model
+      # is loaded as the adapter was trained, in 4-bit included.
+      def open(device: :auto, &block)
+        require_base_model
+
+        LoadedModel.open(
+          Generation.loading_for(model: base_model, device: Device.validate(device), adapter_path: path, quantization: quantization),
+          &block
+        )
+      end
+
       # Continues a chat transcript with the adapter applied on top of the base model.
       def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil)
         require_base_model

@@ -82,6 +82,34 @@ def generate(config_json):
     return _dumps(_generate.generate(json.loads(config_json)))
 
 
+def open_model(config_json):
+    """Loads a model that stays loaded under the handle returned, for generate_loaded, until close_model."""
+    from . import _loaded, _versions
+
+    def open_checked(config):
+        _versions.require_minimums()
+        return _loaded.open_model(config)
+
+    return _loaded.returning_errors(open_checked, config_json, _dumps)
+
+
+def generate_loaded(config_json):
+    from . import _loaded, _versions
+
+    def generate_checked(config):
+        _versions.require_minimums()
+        return _loaded.generate_loaded(config)
+
+    return _loaded.returning_errors(generate_checked, config_json, _dumps)
+
+
+def close_model(config_json):
+    """Without the version check, so that nothing can fail before the model is let go."""
+    from . import _loaded
+
+    return _loaded.returning_errors(_loaded.close_model, config_json, _dumps)
+
+
 def evaluate(config_json, on_example):
     """on_example is called with a JSON string per example evaluated and may return "stop"."""
     from . import _evaluate, _versions

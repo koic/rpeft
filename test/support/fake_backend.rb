@@ -118,6 +118,21 @@ class FakeBackend
     @responses.fetch(:chat_format) { {'chat_template' => true, 'end_of_turn' => '<|im_end|>'} }
   end
 
+  def open_model(config)
+    record(:open_model, config)
+    @responses.fetch(:open_model) { {'handle' => @calls.count { |name, _| name == :open_model }, 'device' => config['device']} }
+  end
+
+  def generate_loaded(config)
+    record(:generate_loaded, config)
+    @responses.fetch(:generate_loaded) { {'completion' => 'fake completion', 'new_tokens' => 2} }
+  end
+
+  def close_model(config)
+    record(:close_model, config)
+    {}
+  end
+
   def detect_device(config = {})
     record(:detect_device, config)
     @responses.fetch(:detect_device) do

@@ -13,6 +13,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
+- A model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
@@ -206,6 +207,28 @@ Reach for `#chat` when the model understands a chat template: an instruction-tun
 A base model is a different matter. `Qwen/Qwen2.5-Coder-0.5B`, for instance, ships a chat template but was never instruction-tuned,
 so prompting it in chat form produces poor output while `#generate` with a plain prompt works well.
 The rule behind this also applies to choosing a dataset format: the prompt at inference should look like the text the model was trained on.
+
+### Keeping a model loaded
+
+`#generate` and `#chat` load the model for every call, which takes seconds to tens of seconds. To ask more than once, open the model:
+
+```ruby
+model.open do |loaded|
+  puts loaded.generate(prompt, max_new_tokens: 64)
+  puts loaded.chat([{role: 'user', content: 'How do I reverse an array in Ruby?'}])
+end
+```
+
+`RPEFT::Model#open` and `RPEFT::LoRA::Adapter#open` load the model once, yield an `RPEFT::LoadedModel`, and free it when the block ends, however it ends.
+`device:`, and `quantization:` for a `Model`, are given to `open`; the other options stay those of `#generate` and `#chat`.
+Without a block, `open` returns the `LoadedModel`, to be freed with `#close`. Prefer the block: a model left open, by a forgotten `#close` or a Ctrl-C right as `open` returns,
+holds its memory until the process exits. Each `open` loads a copy of its own.
+
+A `LoadedModel` generates by the same code and options as `#generate` and `#chat`. A model that keeps state from one call to the next, such as a static cache,
+or a generation config limited by time may still answer otherwise than a freshly loaded model, and such a cache stays in memory until the model is closed.
+
+A `LoadedModel` refuses calls from any thread but the one that first used Python, and from a forked process.
+See [Process model and limitations](#process-model-and-limitations).
 
 ### Evaluation
 
@@ -458,6 +481,8 @@ The bitsandbytes line, for training in 4-bit, the llama.cpp lines, for GGUF expo
 
 Python exceptions never surface raw. They are translated into `RPEFT::DependencyError`, `RPEFT::ModelLoadError`, `RPEFT::DatasetError`, `RPEFT::TrainingError`,
 `RPEFT::MergeError`, or `RPEFT::GenerationError`, and the original Python error (with its traceback) stays reachable via `error.cause`.
+For a `LoadedModel`, whose errors must not keep the model in memory, `error.cause` is an `RPEFT::PythonError`, which holds the Python exception as text:
+its `type`, `message`, and `traceback`.
 A failing llama.cpp tool or `ollama create` during an export raises `RPEFT::ExportError` with the end of the tool's output.
 Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before the backend is called.
 
@@ -583,6 +608,7 @@ adapters produced by plain PEFT.
 RPEFT is designed for CLI, Rake tasks, batch jobs, and offline experiments. It is not designed to run inside web application workers:
 
 - PyCall embeds a single Python interpreter in the Ruby process. Backend calls hold both the Python GIL and Ruby's GVL, so every Ruby thread in the process stalls until the call returns.
+- Use RPEFT from the main thread only. Python works only from the thread that started it, and a process whose Python was started by another thread can crash as it exits.
 - Do not fork the process after the backend has been initialized (Spring, Puma workers, and so on). The backend loads lazily, so forking before the first call is safe.
 - Training keeps no checkpoints unless `checkpoints: true` is passed, so by default a crash during training loses that run's progress.
 

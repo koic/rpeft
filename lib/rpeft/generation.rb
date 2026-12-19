@@ -15,23 +15,30 @@ module RPEFT
     def run(model:, prompt: nil, messages: nil, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, adapter_path: nil, quantization: nil)
       # Everything is validated before Device.resolve, which reaches the backend:
       # a bad argument should not cost a Python round trip.
-      validate(max_new_tokens, temperature, top_p, seed)
+      request = request_for(prompt: prompt, messages: messages, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed)
       Quantization.validate(quantization)
-      input = input_for(prompt, messages)
+      loading = loading_for(model: model, device: Device.resolve(device), adapter_path: adapter_path, quantization: quantization)
 
-      request = {
-        'model' => model,
-        'max_new_tokens' => max_new_tokens,
-        'device' => Device.resolve(device).to_s,
-        'trust_remote_code' => false
-      }.merge(input)
-      request['adapter_path'] = adapter_path if adapter_path
-      request['quantization'] = quantization.to_s if quantization
+      RPEFT.backend.generate(loading.merge(request))['completion']
+    end
+
+    # What a generation asks for, validated: the input and how to decode it. Shared with LoadedModel.
+    def request_for(prompt:, messages:, max_new_tokens:, temperature:, top_p:, seed:)
+      validate(max_new_tokens, temperature, top_p, seed)
+
+      request = {'max_new_tokens' => max_new_tokens}.merge(input_for(prompt, messages))
       request['temperature'] = temperature if temperature
       request['top_p'] = top_p if top_p
       request['seed'] = seed if seed
+      request
+    end
 
-      RPEFT.backend.generate(request)['completion']
+    # The model to load and how, for values already validated. Shared with LoadedModel.
+    def loading_for(model:, device:, adapter_path: nil, quantization: nil)
+      loading = {'model' => model, 'device' => device.to_s, 'trust_remote_code' => false}
+      loading['adapter_path'] = adapter_path if adapter_path
+      loading['quantization'] = quantization.to_s if quantization
+      loading
     end
 
     def input_for(prompt, messages)

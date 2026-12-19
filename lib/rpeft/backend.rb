@@ -15,6 +15,9 @@ module RPEFT
   #                            what the block raises ends the evaluation and is raised to the caller
   #   detect_device(config) -> Hash
   #   chat_format(config)   -> Hash
+  #   open_model(config)    -> Hash, with the handle generate_loaded and close_model take
+  #   generate_loaded(config) -> Hash
+  #   close_model(config)   -> Hash
   #   diagnostics           -> Hash
   #
   # Backend::Python is the default implementation. Tests inject a fake via RPEFT.backend=.

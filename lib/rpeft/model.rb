@@ -78,6 +78,14 @@ module RPEFT
       )
     end
 
+    # Loads the model once for many generations: returns a LoadedModel, or yields it and closes it when the block ends,
+    # returning the block's value. quantization: loads the model in 4-bit, as #generate does. See LoadedModel.
+    def open(device: :auto, quantization: nil, &block)
+      Quantization.validate(quantization)
+
+      LoadedModel.open(Generation.loading_for(model: path, device: Device.validate(device), quantization: quantization), &block)
+    end
+
     # Continues a chat transcript and returns the assistant's reply. The transcript is
     # rendered with the model's own chat template, which is what a model fine-tuned on
     # chat-format data expects to see.

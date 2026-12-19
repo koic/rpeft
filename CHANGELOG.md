@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `RPEFT::Model#open` and `RPEFT::LoRA::Adapter#open` load a model once for many generations, where `#generate` and `#chat` load it for every call.
+  They yield or return an `RPEFT::LoadedModel` with the same `#generate` and `#chat`, freed at the end of the block or by `#close`
+- A forked child no longer runs the exit handlers of the Python its parent started
+
 ## 0.9.0 (2026-12-19)
 
 Whether fine-tuning made a model better at its task can now be measured, by asking an adapter and its base model the same examples.

@@ -26,4 +26,17 @@ module RPEFT
 
   # Exporting a model to another format, such as GGUF, failed in the external tool doing the conversion.
   class ExportError < Error; end
+
+  # What Python raised, as text: the cause of an error from a LoadedModel. Holding no Python object, it keeps no model
+  # or prompt in memory, and printing it from any thread never enters Python. Not an RPEFT::Error, as it is only a cause.
+  class PythonError < StandardError
+    # The name of the Python exception class, such as "ValueError", and the traceback as Python prints it.
+    attr_reader :type, :traceback
+
+    def initialize(type:, message:, traceback:)
+      @type = type
+      @traceback = traceback
+      super("#{type}: #{message}")
+    end
+  end
 end

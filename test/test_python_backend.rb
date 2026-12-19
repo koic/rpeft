@@ -34,11 +34,47 @@ class TestPythonBackend < Minitest::Test
     end
   end
 
+  # Stands in for the rpeft_backend package, answering every loaded-model call with the JSON given.
+  class FakePackage
+    attr_reader :entered
+
+    def initialize(answer)
+      @answer = JSON.generate(answer)
+      @entered = []
+    end
+
+    %i(open_model generate_loaded close_model).each do |name|
+      define_method(name) do |json|
+        @entered << [name, JSON.parse(json)]
+        @answer
+      end
+    end
+  end
+
+  class LoadedBackend < RPEFT::Backend::Python
+    def initialize(answer)
+      super()
+      @package = FakePackage.new(answer)
+    end
+
+    def entered
+      @package.entered
+    end
+
+    private
+
+    def import_backend
+      @package
+    end
+  end
+
   def setup
     @workdir = Dir.mktmpdir('rpeft_test')
+    @owner = RPEFT::Backend::Python.instance_variable_get(:@interpreter_owner)
   end
 
   def teardown
+    RPEFT::Backend::Python.instance_variable_set(:@interpreter_owner, @owner)
     FileUtils.remove_entry(@workdir)
   end
 
@@ -194,6 +230,122 @@ class TestPythonBackend < Minitest::Test
     end
   end
 
+  def test_a_loaded_model_call_returned_as_data_becomes_the_error_its_stage_maps_to
+    backend = LoadedBackend.new('error' => {
+                                  'stage' => 'model_load', 'message' => '[stage:model_load] OSError: no file',
+                                  'type' => 'OSError', 'detail' => 'no file', 'traceback' => "Traceback...\n"
+                                })
+
+    error = assert_raises(RPEFT::ModelLoadError) { backend.generate_loaded('handle' => 1) }
+
+    assert_equal 'OSError: no file', error.message
+    assert_instance_of RPEFT::PythonError, error.cause
+    assert_equal ['OSError', "Traceback...\n"], [error.cause.type, error.cause.traceback]
+    assert_equal 'OSError: no file', Thread.new { error.cause.message }.value
+  end
+
+  def test_a_loaded_model_is_used_only_from_the_thread_and_process_python_started_in
+    own_by(Thread.new { nil }.tap(&:join), Process.pid)
+    backend = LoadedBackend.new({})
+
+    %i(open_model generate_loaded close_model).each do |call|
+      error = assert_raises(RPEFT::ConfigurationError) { backend.public_send(call, {'handle' => 1}) }
+      assert_match(/from the thread and process that first used Python/, error.message)
+    end
+
+    # A forked child inherits the record and the Thread.
+    own_by(Thread.current, Process.pid + 1)
+
+    assert_raises(RPEFT::ConfigurationError) do
+      backend.open_model({})
+    end
+    assert_empty backend.entered
+
+    own_by(Thread.current, Process.pid)
+    backend.open_model({})
+
+    assert_equal [[:open_model, {}]], backend.entered
+  end
+
+  def test_a_thread_that_waited_while_another_started_python_never_enters_it
+    [nil, RPEFT::DependencyError].each do |failure|
+      own_by(nil)
+      importing = Queue.new
+      finish = Queue.new
+      imports = []
+      # A backend each, as replacing RPEFT.backend gives: the interpreter is still one.
+      first, second = Array.new(2) {
+        LoadedBackend.new({}).tap { |backend|
+          package = backend.send(:import_backend)
+          backend.define_singleton_method(:import_backend) do
+            imports << Thread.current
+            importing << true
+            finish.pop
+            # Only now, with the other thread already waiting, does anyone own the interpreter.
+            RPEFT::Backend::Python.interpreter_owner
+            raise failure if failure
+
+            package
+          end
+        }
+      }
+
+      starting = Thread.new { open_or_error(first) }
+      importing.pop
+      waiting = Thread.new { open_or_error(second) }
+      Thread.pass until waiting.stop?
+      2.times do
+        finish << true
+      end
+
+      assert_instance_of RPEFT::ConfigurationError, waiting.value
+      assert_instance_of failure || Hash, starting.value
+      assert_equal [starting], imports
+      assert_empty second.entered
+    end
+  end
+
+  def test_the_interpreters_owner_is_kept_when_the_import_fails_and_across_backends
+    own_by(nil)
+    owner = [Thread.current, Process.pid]
+    2.times do
+      pycall = Module.new
+      pycall.const_set(:Error, Class.new(StandardError))
+      pycall.const_set(:PyError, Class.new(pycall::Error))
+      pycall.define_singleton_method(:import_module) do |_name|
+        raise self::PyError, 'the import failed'
+      end
+      with_pycall(pycall) do
+        assert_raises(RPEFT::DependencyError) { RPEFT::Backend::Python.new.send(:import_backend_module) }
+      end
+
+      assert_equal owner, RPEFT::Backend::Python.instance_variable_get(:@interpreter_owner)
+    end
+
+    refused = Thread.new { assert_raises(RPEFT::ConfigurationError) { LoadedBackend.new({}).open_model({}) } }
+    refused.join
+  end
+
+  def test_the_exit_hook_leaves_pythons_handlers_to_the_process_that_started_python
+    backend = RPEFT::Backend::Python.new
+    hooks = []
+    backend.define_singleton_method(:at_exit) do |&hook|
+      hooks << hook
+    end
+    atexit = FakeAtexit.new
+    backend.send(:install_exit_hook, atexit)
+
+    Process.stub(:pid, Process.pid + 1) do
+      hooks.each(&:call)
+    end
+
+    refute atexit.ran
+
+    hooks.each(&:call)
+
+    assert atexit.ran
+  end
+
   def test_run_exit_handlers_runs_the_python_atexit_handlers
     atexit = FakeAtexit.new
 
@@ -227,6 +379,26 @@ class TestPythonBackend < Minitest::Test
   end
 
   private
+
+  def open_or_error(backend)
+    backend.open_model({})
+  rescue RPEFT::Error => e
+    e
+  end
+
+  def own_by(thread, pid = nil)
+    RPEFT::Backend::Python.instance_variable_set(:@interpreter_owner, thread && [thread, pid])
+  end
+
+  def with_pycall(pycall)
+    defined = Object.const_defined?(:PyCall)
+    saved = Object.send(:remove_const, :PyCall) if defined
+    Object.const_set(:PyCall, pycall)
+    yield
+  ensure
+    Object.send(:remove_const, :PyCall)
+    Object.const_set(:PyCall, saved) if defined
+  end
 
   def with_env(pairs)
     saved = pairs.keys.to_h { |key| [key, ENV.fetch(key, nil)] }
