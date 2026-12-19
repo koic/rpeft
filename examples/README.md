@@ -77,18 +77,22 @@ $ bundle exec ruby examples/train_and_evaluate.rb
 Training and the evaluation take about 30 seconds on an M4 Max. This is the output of one run on the same Mac; the adapter's scores vary a little from run to run:
 
 ```text
-Exact match:  base model 0/10, adapter 4/10
-Same method:  base model 1/10, adapter 9/10
+Answers to 10 questions the training did not see (higher is better):
+                                         base model    adapter
+Exactly the expected answer                    0/10       4/10
+Calls the expected method, such as .min        1/10       9/10
 
 --- How do I find the minimum value in an array? ---
+Expected:   [3, 1, 2].min
+            # => 1
 Base model: To find the minimum value in an array, you can use the following code: ...
 Adapter:    [-3, 4, 1, 2, 9].min
             # => 1
 ```
 
 The base model starts every answer with an explanation, most often for Python or JavaScript, and runs to the token limit, while the adapter answers each question with a line of Ruby and its result.
-Exact match passes only the expected snippet itself, so the adapter fails most questions on the example values it chose, such as `'hello'.reverse` for `'ruby'.reverse`.
-The script therefore also scores with a `scorer:` that passes an answer calling the method the expected one calls; the one question the adapter still failed
+The first score passes only the expected snippet itself, so the adapter fails most questions on the example values it chose, such as `'hello'.reverse` for `'ruby'.reverse`.
+The second score therefore comes from a `scorer:` that passes an answer calling the method the expected one calls; the one question the adapter still failed
 in this run it answered with `[1, 2].reject(&:nil?)` rather than `compact`, a right answer the scorer does not know. Choosing what counts as right is part of evaluating a task.
 The value after `# =>` is the model's guess, as the minimum above shows: it learned the shape of the answers, not to run Ruby.
 

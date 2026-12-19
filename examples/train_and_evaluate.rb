@@ -36,15 +36,21 @@ evaluation = adapter.evaluate(File.expand_path('ruby_test.jsonl', __dir__), scor
 }
 
 exact = ->(answer, example) { answer.text.strip == example.expected.strip }
-total = evaluation.size
+passed = ->(answer, _example) { answer.passed? }
+row = ->(label, *columns) { puts [label.ljust(40), *columns.map { |column| column.rjust(10) }].join(' ') }
+scores = lambda { |check|
+  %i(baseline fine_tuned).map { |model| "#{evaluation.examples.count { |e| check.call(e.public_send(model), e) }}/#{evaluation.size}" }
+}
 puts
-puts "Exact match:  base model #{evaluation.examples.count { |e| exact.call(e.baseline, e) }}/#{total}, " \
-     "adapter #{evaluation.examples.count { |e| exact.call(e.fine_tuned, e) }}/#{total}"
-puts "Same method:  base model #{evaluation.examples.count { |e| e.baseline.passed? }}/#{total}, " \
-     "adapter #{evaluation.examples.count { |e| e.fine_tuned.passed? }}/#{total}"
+puts "Answers to #{evaluation.size} questions the training did not see (higher is better):"
+row.call('', 'base model', 'adapter')
+row.call('Exactly the expected answer', *scores.call(exact))
+row.call('Calls the expected method, such as .min', *scores.call(passed))
 
 example = evaluation.examples.first
+indented = ->(answer) { answer.strip.gsub("\n", "\n            ") }
 puts
 puts "--- #{example.prompt[/### Instruction:\n(.+?)\n/, 1]} ---"
+puts "Expected:   #{indented.call(example.expected)}"
 puts "Base model: #{example.baseline.text.lines.first(2).join.strip}#{' ...' if example.baseline.cut_off?}"
-puts "Adapter:    #{example.fine_tuned.text.strip.gsub("\n", "\n            ")}"
+puts "Adapter:    #{indented.call(example.fine_tuned.text)}"
