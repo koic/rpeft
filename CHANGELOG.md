@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-20)
+
+A model can now answer many questions for the cost of loading it once, and a dataset can be checked before a training run spends its time on it.
+Existing code trains and generates as in 0.9.0.
 
 - `RPEFT::Model#open` and `RPEFT::LoRA::Adapter#open` load a model once for many generations, where `#generate` and `#chat` load it for every call.
   They yield or return an `RPEFT::LoadedModel` with the same `#generate` and `#chat`, freed at the end of the block or by `#close`
