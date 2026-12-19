@@ -408,6 +408,24 @@ class TestLoRAAdapter < RPEFTTest
     assert_equal output, new_adapter.merge(output_dir: output).path
   end
 
+  def test_an_interrupted_merge_removes_what_it_wrote_so_a_retry_works
+    use_backend_failing_after_partial_merge(Interrupt.new)
+    before = Dir.glob(File.join(Dir.tmpdir, 'rpeft-merged-*'))
+    output = File.join(@workdir, 'merged')
+
+    assert_raises(Interrupt) do
+      new_adapter.merge
+    end
+    assert_empty Dir.glob(File.join(Dir.tmpdir, 'rpeft-merged-*')) - before
+    assert_raises(Interrupt) do
+      new_adapter.merge(output_dir: output)
+    end
+
+    RPEFT.backend = @backend
+
+    assert_equal output, new_adapter.merge(output_dir: output).path
+  end
+
   def test_merge_failure_empties_but_keeps_an_existing_empty_output_dir
     use_backend_failing_after_partial_merge
     output = File.join(@workdir, 'empty')
@@ -417,6 +435,41 @@ class TestLoRAAdapter < RPEFTTest
       new_adapter.merge(output_dir: output)
     end
     assert_empty Dir.children(output)
+  end
+
+  def test_merge_failure_is_raised_even_when_the_output_dir_is_gone
+    output = File.join(@workdir, 'empty')
+    FileUtils.mkdir_p(output)
+    use_backend_failing_after_partial_merge(Interrupt.new) do
+      FileUtils.remove_entry(output)
+    end
+
+    assert_raises(Interrupt) do
+      new_adapter.merge(output_dir: output)
+    end
+    refute_path_exists output
+  end
+
+  def test_merge_failure_leaves_a_directory_that_took_the_place_of_the_output_dir
+    others = File.join(@workdir, 'others')
+    FileUtils.mkdir_p(others)
+    File.write(File.join(others, 'document.txt'), 'keep me')
+
+    # An output directory that was empty, whose contents are removed, and one the merge created, removed itself.
+    [true, false].each do |existing|
+      output = File.join(@workdir, "output-#{existing}")
+      FileUtils.mkdir_p(output) if existing
+      use_backend_failing_after_partial_merge do
+        FileUtils.mv(output, "#{output}-moved")
+        File.symlink(others, output)
+      end
+
+      assert_raises(RPEFT::MergeError) do
+        new_adapter.merge(output_dir: output)
+      end
+      assert_equal 'keep me', File.read(File.join(others, 'document.txt'))
+      assert File.symlink?(output)
+    end
   end
 
   def test_merge_failure_keeps_a_model_merged_there_before
@@ -433,11 +486,12 @@ class TestLoRAAdapter < RPEFTTest
   private
 
   # Writes part of the merged model before failing, as a merge interrupted while saving would.
-  def use_backend_failing_after_partial_merge
+  def use_backend_failing_after_partial_merge(error = RPEFT::MergeError.new('disk full'), &meanwhile)
     backend = FakeBackend.new
     backend.define_singleton_method(:merge_lora) do |config|
       File.write(File.join(config['output_dir'], 'model.safetensors'), 'partial')
-      raise RPEFT::MergeError, 'disk full'
+      meanwhile&.call
+      raise error
     end
     RPEFT.backend = backend
   end

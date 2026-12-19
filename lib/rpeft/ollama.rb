@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'tmpdir'
-
 module RPEFT
   # Registers a model with Ollama: a GGUF export, a Modelfile that prompts the model the way it was trained,
   # and `ollama create`.
@@ -57,7 +55,7 @@ module RPEFT
         # In a directory of its own even when the files are kept, so that nothing another process puts in output_dir
         # during the conversion is followed, overwritten, or registered. It is next to the model, on its disk rather
         # than the system's temporary one: the export stages a full-size intermediate for the K-quant types.
-        Dir.mktmpdir('.rpeft-ollama-', File.dirname(model_dir)) do |dir|
+        Directory.staging('.rpeft-ollama-', File.dirname(model_dir)) do |dir|
           gguf = GGUF.export(model_dir, File.join(dir, 'model.gguf'), **options)
           path = File.join(dir, 'Modelfile')
           File.write(path, modelfile)

@@ -461,6 +461,48 @@ class TestGGUF < RPEFTTest
     refute File.exist?(@output)
   end
 
+  def test_an_interrupted_copy_leaves_no_partial_output
+    File.stub(:link, ->(*) { raise Errno::EPERM }) do
+      IO.stub(:copy_stream, ->(*) { raise Interrupt }) do
+        assert_raises(Interrupt) { export }
+      end
+    end
+    refute_path_exists @output
+  end
+
+  def test_an_interrupt_is_raised_even_when_the_partial_output_cannot_be_removed
+    File.stub(:link, ->(*) { raise Errno::EPERM }) do
+      IO.stub(:copy_stream, ->(*) { raise Interrupt }) do
+        File.stub(:delete, ->(*) { raise Errno::EACCES }) do
+          assert_raises(Interrupt) { export }
+        end
+      end
+    end
+  end
+
+  def test_what_ended_the_export_is_raised_even_when_the_staging_directory_cannot_be_removed
+    skip('root can read every directory') if Process.uid.zero?
+
+    {Interrupt.new => Interrupt, RPEFT::ExportError.new('converter failed') => RPEFT::ExportError}.each do |ending, expected|
+      RPEFT::GGUF.runner = lambda do |argv, _env|
+        staged = argv[argv.index('--outfile') + 1]
+        File.write(staged, 'partial')
+        File.chmod(0o300, File.dirname(staged))
+        raise ending
+      end
+
+      assert_same ending, assert_raises(expected) { export }
+    end
+  ensure
+    Dir.glob(File.join(@workdir, '.rpeft-gguf-*')).each { |dir| File.chmod(0o700, dir) }
+  end
+
+  def test_a_staging_directory_that_cannot_be_removed_is_an_error_after_a_finished_export
+    FileUtils.stub(:remove_entry, ->(*) { raise Errno::EACCES }) do
+      assert_raises(RPEFT::ExportError) { export }
+    end
+  end
+
   def test_names_the_quantizer_when_it_writes_no_gguf_file
     quantizer = install_quantizer(File.join(@workdir, 'bin'))
     RPEFT::GGUF.runner = lambda do |argv, env|

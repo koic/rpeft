@@ -3,7 +3,6 @@
 require 'find'
 require 'json'
 require 'open3'
-require 'tmpdir'
 
 module RPEFT
   # Exports a merged model directory to a single GGUF file for llama.cpp, Ollama, and other local runtimes.
@@ -53,7 +52,7 @@ module RPEFT
         # expands placeholders such as {ftype} in the name it is given, so it never sees the caller's name.
         # Only a verified file reaches the output, and everything else goes with the directory, including the bf16
         # intermediate of the K-quant types, which is as large as the model and so belongs on the output's disk.
-        Dir.mktmpdir('.rpeft-gguf-', File.dirname(output)) do |dir|
+        Directory.staging('.rpeft-gguf-', File.dirname(output)) do |dir|
           staged = File.join(dir, 'model.gguf')
           env = converter_env(dir)
 
@@ -362,11 +361,11 @@ module RPEFT
 
           IO.copy_stream(staged, file)
         end
+        copied = true
       rescue Errno::EEXIST
         raise ConfigurationError, "output #{output} already exists; remove it or choose another path"
-      rescue StandardError
-        remove_if_same(output, created) if created
-        raise
+      ensure
+        remove_if_same(output, created) if created && !copied
       end
 
       # Another process may have put a file of its own at the path during the copy. One put there between this check
@@ -374,7 +373,8 @@ module RPEFT
       def remove_if_same(path, created)
         current = File.lstat(path)
         File.delete(path) if current.dev == created.dev && current.ino == created.ino
-      rescue Errno::ENOENT
+      rescue SystemCallError
+        # Already gone, or not to be deleted: what ended the copy is raised either way.
         nil
       end
     end

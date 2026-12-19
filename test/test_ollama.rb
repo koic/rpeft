@@ -343,6 +343,15 @@ class TestOllama < RPEFTTest
     assert_match(/ollama create failed:\nError: invalid model name/, error.message)
   end
 
+  def test_an_interrupt_is_raised_even_when_cleaning_up_after_it_fails
+    record_dataset_format('text')
+    @during_conversion = -> { raise Interrupt }
+
+    FileUtils.stub(:remove_entry, ->(*) { raise Errno::EACCES }) do
+      assert_raises(Interrupt) { export }
+    end
+  end
+
   private
 
   def export(name: 'ruby-model', **options)

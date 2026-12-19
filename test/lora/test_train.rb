@@ -535,6 +535,21 @@ class TestLoRATrain < RPEFTTest
     assert_empty Dir.glob(File.join(Dir.tmpdir, 'rpeft-adapter-*')) - before
   end
 
+  def test_interrupted_training_removes_its_temporary_adapter_directory_only
+    before = Dir.glob(File.join(Dir.tmpdir, 'rpeft-adapter-*'))
+    output = File.join(@workdir, 'adapter')
+
+    assert_raises(Interrupt) do
+      RPEFT::LoRA.train(model: 'fake/model', dataset: @dataset, device: :cpu) { raise Interrupt }
+    end
+    assert_empty Dir.glob(File.join(Dir.tmpdir, 'rpeft-adapter-*')) - before
+
+    assert_raises(Interrupt) do
+      RPEFT::LoRA.train(model: 'fake/model', dataset: @dataset, output_dir: output, device: :cpu) { raise Interrupt }
+    end
+    assert_path_exists output
+  end
+
   def test_failed_training_keeps_an_explicit_output_dir_for_resuming
     RPEFT.backend = FakeBackend.new(error: RPEFT::TrainingError.new('boom'))
     output = File.join(@workdir, 'adapter')

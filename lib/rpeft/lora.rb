@@ -49,7 +49,7 @@ module RPEFT
         options[:dataset_format] = training_dataset.format.to_s
         result = run_backend(request_payload(model, training_dataset, adapter_dir, resolved_device, options), on_progress)
 
-        build_adapter(
+        adapter = build_adapter(
           adapter_dir: adapter_dir,
           model: model,
           dataset_name: training_dataset.name,
@@ -57,12 +57,10 @@ module RPEFT
           options: options,
           result: result
         )
-      rescue StandardError
-        # A temporary directory is never returned to the caller, so a failed run leaves nothing anyone could
-        # resume from. An explicit output_dir is kept for resume: true.
-        FileUtils.rm_rf(adapter_dir) if adapter_dir && output_dir.nil?
-        raise
       ensure
+        # A temporary directory is never returned to the caller, so a failed or interrupted run leaves nothing anyone
+        # could resume from. An explicit output_dir is kept for resume: true.
+        FileUtils.rm_rf(adapter_dir) if adapter_dir && output_dir.nil? && !adapter
         # Datasets given as Dataset objects belong to the caller and may be reused for another run.
         training_dataset.discard if training_dataset && !training_dataset.equal?(dataset)
         evaluation_dataset.discard if evaluation_dataset && !evaluation_dataset.equal?(eval_dataset)

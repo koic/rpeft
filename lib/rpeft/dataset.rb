@@ -42,10 +42,10 @@ module RPEFT
       end
       raise DatasetError, 'dataset is empty: no records were given' if written.zero?
 
-      new(path, name: nil, temporary_dir: dir, limit: limit)
-    rescue StandardError
-      FileUtils.rm_rf(dir)
-      raise
+      dataset = new(path, name: nil, temporary_dir: dir, limit: limit)
+    ensure
+      # Until the dataset exists nothing else can remove the copy, so an interrupt must not leave it behind either.
+      FileUtils.rm_rf(dir) if dir && !dataset
     end
 
     # @api private
@@ -176,10 +176,10 @@ module RPEFT
         end
       end
 
+      completed = true
       normalized
-    rescue StandardError
-      discard
-      raise
+    ensure
+      discard unless completed
     end
 
     def render_instruction(record, lineno, source_path)

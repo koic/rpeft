@@ -175,4 +175,33 @@ class TestDataset < Minitest::Test
 
     assert_match(/line 2/, error.message)
   end
+
+  def test_an_interrupt_while_preparing_leaves_no_temporary_copy
+    File.write(@file, %({"instruction":"Say hi","output":"hi"}\n))
+    interrupted = Enumerator.new { |yielder|
+      yielder << {text: 'private'}
+      raise Interrupt
+    }
+    before = temporary_copies
+
+    assert_raises(Interrupt) do
+      RPEFT::Dataset.from_records(interrupted)
+    end
+    RPEFT::Dataset.stub(:instruction_example, ->(_record) { raise Interrupt }) do
+      assert_raises(Interrupt) do
+        RPEFT::Dataset.new(@file)
+      end
+      assert_raises(Interrupt) do
+        RPEFT::Dataset.from_records([{instruction: 'Say hi', output: 'hi'}])
+      end
+    end
+
+    assert_empty temporary_copies - before
+  end
+
+  private
+
+  def temporary_copies
+    Dir.glob(File.join(Dir.tmpdir, 'rpeft-dataset-*'))
+  end
 end

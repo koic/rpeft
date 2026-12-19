@@ -115,6 +115,7 @@ module RPEFT
         empty_dir = output_dir && File.directory?(output_dir) && Dir.empty?(output_dir)
         fresh = output_dir.nil? || !File.exist?(output_dir) || empty_dir
         merged_dir = output_dir ? Directory.prepare(output_dir, markers: Model::REPLACE_MARKERS) : Dir.mktmpdir('rpeft-merged-')
+        prepared = File.stat(merged_dir)
         result = RPEFT.backend.merge_lora(
           'adapter_path' => path,
           'output_dir' => merged_dir,
@@ -129,12 +130,11 @@ module RPEFT
         FileUtils.mkdir_p(model_dir)
         Model.write_metadata(model_dir, base_model: merged_base_model, dataset_format: training_value('dataset_format'))
 
-        Model.new(path: model_dir, base_model: merged_base_model)
-      rescue StandardError
+        merged = Model.new(path: model_dir, base_model: merged_base_model)
+      ensure
         # A partial merge has weights but no marker, which would make Directory.prepare refuse the retry.
         # Only what this merge created is removed; a model merged there before keeps its marker.
-        discard_partial_merge(merged_dir, keep_dir: empty_dir) if merged_dir && fresh
-        raise
+        discard_partial_merge(merged_dir, prepared, keep_dir: empty_dir) if prepared && fresh && !merged
       end
 
       # Generates with the adapter applied on top of the base model, without merging.
@@ -253,7 +253,12 @@ module RPEFT
         raise GenerationError, 'base model is unknown; pass base_model: to Adapter.load (or --model to the CLI)'
       end
 
-      def discard_partial_merge(dir, keep_dir:)
+      # Only the directory the merge was given is cleaned: another one may have taken its place meanwhile, whose files
+      # are not the merge's. A directory that is gone, or cannot be cleaned, must not hide why the merge ended.
+      def discard_partial_merge(dir, prepared, keep_dir:)
+        current = File.stat(dir)
+        return unless current.dev == prepared.dev && current.ino == prepared.ino
+
         if keep_dir
           Dir.children(dir).each do |child|
             FileUtils.rm_rf(File.join(dir, child))
@@ -261,6 +266,8 @@ module RPEFT
         else
           FileUtils.rm_rf(dir)
         end
+      rescue SystemCallError
+        nil
       end
     end
   end

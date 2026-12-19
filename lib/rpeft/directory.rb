@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'tmpdir'
 
 module RPEFT
   # @api private
@@ -46,6 +47,22 @@ module RPEFT
 
       FileUtils.mkdir_p(dir)
       dir
+    end
+
+    # Yields a temporary directory in parent and removes it, as Dir.mktmpdir does, but what ended the block, Ctrl-C
+    # included, is raised even when the removal then fails with an error of its own.
+    def staging(prefix, parent)
+      pending = nil
+      Dir.mktmpdir(prefix, parent) do |dir|
+        yield dir
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        pending = e
+        raise
+      end
+    rescue SystemCallError
+      raise unless pending
+
+      raise pending, cause: pending.cause
     end
 
     def replaceable?(dest, markers)

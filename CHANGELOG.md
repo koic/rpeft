@@ -7,6 +7,8 @@
 - `RPEFT::LoRA.check_dataset` (`rpeft lora train --dry-run`) reads a dataset as training would, with the tokenizer alone,
   and lists the records that would stop training and those it would skip, with the lengths of the examples
 - A forked child no longer runs the exit handlers of the Python its parent started
+- Ctrl-C no longer leaves behind what a failure would remove: the temporary copy of a dataset, the temporary directory of an adapter being trained,
+  and a partial merge or GGUF file, which made RPEFT refuse a retry to the same path
 
 ## 0.9.0 (2026-12-19)
 
