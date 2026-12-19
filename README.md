@@ -10,6 +10,7 @@ It is an independent project, not affiliated with Hugging Face.
 ## Features
 
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
+- Early stopping at the epoch with the lowest validation loss
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
@@ -17,7 +18,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
-- Validation loss, per-epoch checkpoints, and resuming
+- Per-epoch checkpoints, and resuming
 - Training progress through a block, and its history in the adapter metadata
 - A CLI for training, merging, and generation, and `rpeft doctor` to check the Python environment
 
@@ -147,18 +148,42 @@ After:
 
 With these settings, training updates about 540 thousand of the model's 494 million parameters (0.11%).
 
-Passing `eval_dataset:` holds a second dataset out of training and evaluates against it after every epoch.
-The final validation loss lands in the adapter metadata, which is how you tell learning apart from memorizing:
-
-```ruby
-adapter = RPEFT::LoRA.train(model: ..., dataset: 'train.jsonl', eval_dataset: 'validation.jsonl')
-adapter.metadata.dig('training', 'train_loss') # => 0.74
-adapter.metadata.dig('training', 'eval_loss')  # => 0.91
-```
-
 `RPEFT::LoRA.train` returns a `RPEFT::LoRA::Adapter` that knows its `path`, `base_model`, `rank`, `alpha`, `dropout`, `target_modules`, and training `metadata`.
 `adapter.merge` returns a `RPEFT::Model` with `path` and `base_model`. `save` moves the artifact to the given path; a destination produced by a previous `save` is replaced,
 so scripts can be re-run, while any other existing path is refused.
+
+### Stopping at the best epoch
+
+An epoch is one pass over the whole dataset. Too few leave the task unlearned, while after too many the adapter memorizes its examples and gets worse at any other.
+Given examples to evaluate on and a patience, training finds the right number by itself:
+
+```ruby
+adapter = RPEFT::LoRA.train(
+  model: 'Qwen/Qwen2.5-Coder-0.5B',
+  dataset: 'train.jsonl',
+  eval_dataset: 'validation.jsonl', # Examples held out of training to evaluate on
+  epochs: 15, # At most
+  early_stopping_patience: 2 # Stop after 2 epochs in a row that bring no improvement
+)
+adapter.metadata['training'].values_at('best_epoch', 'completed_epochs', 'stopped_early') # => [10, 12, true]
+```
+
+The adapter is evaluated after every epoch on the examples held out. Their validation loss measures how far its answers are from the expected ones, so lower is better. For example:
+
+| Epoch | Validation loss | Result                                                      |
+| ----- | --------------- | ----------------------------------------------------------- |
+| 9     | 0.8841          | Lower than before                                           |
+| 10    | 0.8813          | The lowest                                                  |
+| 11    | 0.8830          | No improvement                                              |
+| 12    | 0.8852          | No improvement for the second time in a row: training stops |
+
+The adapter returned is that of epoch 10, not of the last one. A patience of 2 or 3 is a good start, as a single worse epoch may be chance.
+
+- Without `early_stopping_patience:`, the validation loss is only measured, and the adapter of the last epoch is kept. `adapter.metadata['training']` has both losses as `train_loss` and `eval_loss`:
+  a validation loss far above the training loss is a sign of memorizing
+- A patience of `epochs:` or more never stops early and only keeps the best epoch
+- The best adapter so far is kept in memory, so `early_stopping_patience:` cannot be combined with `resume: true`
+- With `early_stopping_patience:`, a validation loss that becomes NaN or infinite ends the run with `RPEFT::TrainingError`
 
 ### Progress
 
@@ -173,7 +198,8 @@ end
 
 A training step carries `loss` and `learning_rate`, an evaluation carries `eval_loss`, and both carry `step`, `total_steps`, and `epoch`; what a step lacks is `nil`.
 An exception raised in the block ends the run, saves no adapter, and is raised from `train`. Ctrl-C ends a run the same way, at the next logged step.
-`break` and `throw` cannot leave the block, which is called from Python: they end the run with `RPEFT::TrainingError`, so raise an exception to stop early.
+`break` and `throw` cannot leave the block, which is called from Python: they end the run with `RPEFT::TrainingError`, so raise an exception to end it.
+To stop early and keep an adapter, use [`early_stopping_patience:`](#stopping-at-the-best-epoch).
 
 The same steps are kept with or without a block, so runs can be compared afterwards:
 
@@ -304,23 +330,24 @@ is refused, since disabling it does not give the base model back.
 
 ### Training options
 
-| Option             | Default | Meaning                                                                                 |
-| ------------------ | ------- | --------------------------------------------------------------------------------------- |
-| `rank:`            | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                     |
-| `alpha:`           | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                     |
-| `dropout:`         | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                   |
-| `target_modules:`  | `nil`   | Modules to adapt, e.g. `%w(q_proj v_proj)`. `nil` uses PEFT's per-architecture defaults |
-| `epochs:`          | `3`     | Training epochs                                                                         |
-| `batch_size:`      | `4`     | Per-device batch size                                                                   |
-| `learning_rate:`   | `2e-4`  | Learning rate                                                                           |
-| `max_length:`      | `512`   | Max token length per example                                                            |
-| `train_on_prompt:` | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)     |
-| `quantization:`    | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))      |
-| `eval_dataset:`    | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation        |
-| `checkpoints:`     | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends     |
-| `resume:`          | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
-| `output_dir:`      | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one  |
-| `device:`          | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                     |
+| Option                     | Default | Meaning                                                                                 |
+| -------------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `rank:`                    | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                     |
+| `alpha:`                   | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                     |
+| `dropout:`                 | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                   |
+| `target_modules:`          | `nil`   | Modules to adapt, e.g. `%w(q_proj v_proj)`. `nil` uses PEFT's per-architecture defaults |
+| `epochs:`                  | `3`     | Training epochs                                                                         |
+| `batch_size:`              | `4`     | Per-device batch size                                                                   |
+| `learning_rate:`           | `2e-4`  | Learning rate                                                                           |
+| `max_length:`              | `512`   | Max token length per example                                                            |
+| `train_on_prompt:`         | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)     |
+| `quantization:`            | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))      |
+| `eval_dataset:`            | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation        |
+| `early_stopping_patience:` | `nil`   | Stop after this many epochs without a lower validation loss, and keep the best epoch    |
+| `checkpoints:`             | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends     |
+| `resume:`                  | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
+| `output_dir:`              | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one  |
+| `device:`                  | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                     |
 
 ### Training in 4-bit
 
@@ -540,7 +567,7 @@ Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before t
 ## CLI
 
 The CLI covers the core of the lifecycle: training, merging, generation from a prompt, evaluation, and export to GGUF and Ollama.
-Validation datasets, checkpoints, and chat are available from the Ruby API only.
+Checkpoints and chat are available from the Ruby API only.
 
 ```console
 $ rpeft lora train \
@@ -549,6 +576,21 @@ $ rpeft lora train \
     --rank 8 \
     --epochs 10 \
     --output ruby-lora
+```
+
+`--eval-dataset` measures the validation loss after every epoch, and `--early-stopping-patience` stops once it no longer falls and keeps the best epoch:
+
+```console
+$ rpeft lora train \
+    --model Qwen/Qwen2.5-Coder-0.5B \
+    --dataset train.jsonl \
+    --eval-dataset validation.jsonl \
+    --epochs 10 \
+    --early-stopping-patience 2 \
+    --output ruby-lora
+Adapter saved to /path/to/ruby-lora
+Training loss (average): 0.4123
+Validation loss: 0.8811 (epoch 4, the lowest; stopped early after epoch 6 of 10)
 ```
 
 ```console
@@ -568,6 +610,8 @@ Tokens:    min 23, median 37, max 65 (max_length 512)
 Skipped:   none
 Errors:    none
 ```
+
+With `--eval-dataset`, both datasets are checked, and whether their formats can be used together.
 
 `lora merge` reads the base model from the metadata recorded in the adapter directory; pass `--model` to override it (for example, for adapters produced by plain PEFT).
 

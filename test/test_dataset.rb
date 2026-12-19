@@ -176,6 +176,18 @@ class TestDataset < Minitest::Test
     assert_match(/line 2/, error.message)
   end
 
+  def test_names_a_file_that_cannot_be_read
+    skip('root can read every file') if Process.uid.zero?
+
+    File.write(@file, %({"text":"hi"}\n))
+    File.chmod(0o000, @file)
+
+    error = assert_raises(RPEFT::DatasetError) { RPEFT::Dataset.new(@file) }
+
+    assert_equal "dataset file cannot be read: #{@file} (Permission denied)", error.message
+    assert_instance_of Errno::EACCES, error.cause
+  end
+
   def test_an_interrupt_while_preparing_leaves_no_temporary_copy
     File.write(@file, %({"instruction":"Say hi","output":"hi"}\n))
     interrupted = Enumerator.new { |yielder|

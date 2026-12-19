@@ -525,6 +525,33 @@ class TestLoRATrain < RPEFTTest
     refute File.exist?(File.dirname(failing.datasets.keys.first))
   end
 
+  def test_early_stopping_patience_reaches_the_backend_and_the_metadata
+    adapter = train(eval_dataset: @dataset, epochs: 4, early_stopping_patience: 2)
+
+    _name, config = @backend.calls.find { |call| call.first == :train_lora }
+
+    assert_equal 2, config['early_stopping_patience']
+    assert_equal [2, 1, 4, false], adapter.metadata['training'].values_at('early_stopping_patience', 'best_epoch', 'completed_epochs', 'stopped_early')
+
+    adapter = train(output_dir: File.join(@workdir, 'plain'))
+
+    assert_equal [nil, nil, nil], adapter.metadata['training'].values_at('early_stopping_patience', 'best_epoch', 'stopped_early')
+  end
+
+  def test_refuses_an_early_stopping_it_cannot_do_before_reaching_the_backend
+    [0, -1, 1.5, '2', true].each do |patience|
+      error = assert_raises(RPEFT::ConfigurationError) { train(eval_dataset: @dataset, early_stopping_patience: patience) }
+      assert_match(/must be a positive Integer/, error.message)
+    end
+    error = assert_raises(RPEFT::ConfigurationError) { train(early_stopping_patience: 2) }
+    assert_match(/requires an eval_dataset:/, error.message)
+    error = assert_raises(RPEFT::ConfigurationError) {
+      train(eval_dataset: @dataset, early_stopping_patience: 2, output_dir: File.join(@workdir, 'resumed'), resume: true)
+    }
+    assert_match(/cannot be combined with resume: true/, error.message)
+    assert_empty @backend.calls
+  end
+
   def test_failed_training_removes_its_temporary_adapter_directory
     RPEFT.backend = FakeBackend.new(error: RPEFT::TrainingError.new('boom'))
     before = Dir.glob(File.join(Dir.tmpdir, 'rpeft-adapter-*'))

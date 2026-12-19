@@ -6,6 +6,7 @@ module RPEFT
     class LoRATrain < Command
       PASSTHROUGH_OPTIONS = %i(
         rank alpha dropout target_modules epochs batch_size learning_rate max_length train_on_prompt quantization device
+        eval_dataset early_stopping_patience
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
@@ -21,6 +22,12 @@ module RPEFT
           end
           o.on('--dataset FILE', %(Training dataset (JSONL with "text", "instruction"/"output", or "messages" lines))) do |v|
             options[:dataset] = v
+          end
+          o.on('--eval-dataset FILE', 'Validation dataset held out of training, evaluated after every epoch') do |v|
+            options[:eval_dataset] = v
+          end
+          o.on('--early-stopping-patience N', Integer, 'Stop after N epochs without a lower validation loss, and keep the best epoch') do |v|
+            options[:early_stopping_patience] = v
           end
           o.on('--output DIR', 'Directory to save the trained adapter') do |v|
             options[:output] = v
@@ -70,6 +77,12 @@ module RPEFT
         options[:dry_run] ? DRY_RUN_REQUIRED_OPTIONS : REQUIRED_OPTIONS
       end
 
+      def usage_violation(options)
+        return if !options.key?(:early_stopping_patience) || options.key?(:eval_dataset)
+
+        '--early-stopping-patience requires --eval-dataset'
+      end
+
       def execute(options)
         return dry_run(options) if options[:dry_run]
 
@@ -82,16 +95,38 @@ module RPEFT
         adapter = LoRA.train(**train_options)
 
         @out.puts "Adapter saved to #{adapter.path}"
-        loss = adapter.metadata.dig('training', 'train_loss')
-        @out.puts format('Final training loss: %.4f', loss) if loss
+        training = adapter.metadata['training']
+        @out.puts format('Training loss (average): %.4f', training['train_loss']) if training['train_loss']
+        @out.puts "#{format('Validation loss: %.4f', training['eval_loss'])}#{best_epoch(training)}" if training['eval_loss']
         0
       end
 
+      def best_epoch(training)
+        best = training['best_epoch']
+        return unless best
+        return " (epoch #{best} of #{training['epochs']}, the lowest)" unless training['stopped_early']
+
+        " (epoch #{best}, the lowest; stopped early after epoch #{training['completed_epochs']} of #{training['epochs']})"
+      end
+
       def dry_run(options)
+        return check(options[:dataset], options)&.ok? ? 0 : 1 unless options.key?(:eval_dataset)
+
+        reports = options.values_at(:dataset, :eval_dataset).map { |path|
+          @out.puts "Dataset:   #{one_line(path)}"
+          check(path, options).tap { @out.puts }
+        }
+        formats = reports.filter_map { |report| report&.format }
+        comparable = formats.size < 2 || Dataset.comparable?(*formats)
+        @out.puts "Formats:   #{comparable ? 'can' : 'cannot'} be used together" if formats.size == 2
+        comparable && reports.all? { |report| report&.ok? } ? 0 : 1
+      end
+
+      # Prints the report on one dataset and returns it, or nil when the file cannot be read at all.
+      def check(path, options)
         max_length = options.fetch(:max_length, 512)
         report = LoRA.check_dataset(
-          model: options[:model], dataset: options[:dataset], max_length: max_length,
-          train_on_prompt: options.fetch(:train_on_prompt, false)
+          model: options[:model], dataset: path, max_length: max_length, train_on_prompt: options.fetch(:train_on_prompt, false)
         )
 
         @out.puts "Format:    #{report.format ? "#{report.format}, #{count(report.examples, 'example')}" : 'unknown'}"
@@ -102,7 +137,11 @@ module RPEFT
         report.errors.each do |error|
           @out.puts "  #{[error.location, one_line(error.message)].compact.join(': ')}"
         end
-        report.ok? ? 0 : 1
+        report
+      rescue DatasetError => e
+        # The message may hold the file's name, and another file may still have to be checked.
+        @err.puts "rpeft: #{one_line(e.message)}"
+        nil
       end
 
       def findings(listed, total, noun, reason)

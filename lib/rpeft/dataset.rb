@@ -85,6 +85,27 @@ module RPEFT
       [prompt, output]
     end
 
+    # @api private
+    #
+    # The expanded path of a dataset file that exists and can be read. Shared with the dataset check.
+    def self.source_file(source)
+      path = File.expand_path(source)
+      raise DatasetError, "dataset file not found: #{path}" unless File.file?(path)
+
+      File.open(path, &:close)
+      path
+    rescue SystemCallError => e
+      raise DatasetError, "dataset file cannot be read: #{path} (#{e.class.new.message})"
+    end
+
+    # @api private
+    #
+    # Whether a loss on a dataset of one format tells about a model trained on the other: a chat transcript
+    # is rendered with the chat template and plain text is not. Shared with the CLI's dry run.
+    def self.comparable?(format, other)
+      (format == :messages) == (other == :messages)
+    end
+
     # name is the file name the dataset came from, recorded in the adapter metadata;
     # nil for in-memory records, which have no file of their own.
     attr_reader :path, :format, :name
@@ -93,7 +114,7 @@ module RPEFT
       @name = name
       @limit = limit
       @temporary_dirs = [temporary_dir].compact
-      source_path = existing_file(source)
+      source_path = self.class.source_file(source)
       @format = detect_format(source_path)
       @path = @format == :instruction ? normalize(source_path) : source_path
     end
@@ -117,13 +138,6 @@ module RPEFT
     end
 
     private
-
-    def existing_file(source)
-      path = File.expand_path(source)
-      raise DatasetError, "dataset file not found: #{path}" unless File.file?(path)
-
-      path
-    end
 
     def detect_format(path)
       record = first_record(path)

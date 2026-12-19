@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _chat, _data, _device, _models
+from . import _chat, _data, _device, _early_stopping, _models
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -47,18 +47,29 @@ def train_lora(config, on_progress=None):
             progress = _progress_callback(on_progress) if on_progress is not None else None
             if progress is not None:
                 trainer.add_callback(progress)
+            patience = config.get("early_stopping_patience")
+            stopping = _early_stopping.early_stopping(model, patience) if patience is not None else None
+            if stopping is not None:
+                trainer.add_callback(stopping)
             resume = _resume_point(config)
             metrics = trainer.train(resume_from_checkpoint=resume).metrics
             if progress is not None and progress.stopped:
                 # Nothing is saved: an adapter cut short is not the one that was asked for.
                 raise BackendError("training", "training was stopped by the progress callback")
             steps = trainer.state.global_step
+            completed_epochs = round(trainer.state.epoch)
+            if stopping is not None:
+                # Before the evaluation below, which then measures the weights that are saved.
+                stopping.restore()
+                trainer.remove_callback(stopping)
             # Taken before the evaluation below, which would log the last epoch's eval_loss a second time.
             history = _history(trainer.state.log_history)
             if progress is not None:
                 trainer.remove_callback(progress)
             if eval_dataset is not None:
                 metrics = dict(metrics, **trainer.evaluate())
+                if stopping is not None:
+                    _early_stopping.require_finite(metrics["eval_loss"], "for the adapter of the best epoch")
 
         with stage("adapter_save"):
             model.save_pretrained(output_dir)
@@ -71,6 +82,10 @@ def train_lora(config, on_progress=None):
         )
         result["history"] = history
         result["quantization"] = quantization
+        result["completed_epochs"] = completed_epochs
+        result["best_epoch"] = stopping.best_epoch if stopping is not None else None
+        # Patience running out at the last epoch cut nothing short.
+        result["stopped_early"] = stopping.stopped and steps < trainer.state.max_steps if stopping is not None else None
         return result
     finally:
         model = None

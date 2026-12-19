@@ -65,6 +65,9 @@ class FakeBackend
         'total_params' => 100_000,
         'history' => HISTORY,
         'quantization' => config['quantization'],
+        'completed_epochs' => config['epochs'],
+        'best_epoch' => config['early_stopping_patience'] && 1,
+        'stopped_early' => config['early_stopping_patience'] && false,
         'effective_config' => effective_config(config)
       }
     end

@@ -21,7 +21,7 @@ module RPEFT
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -34,12 +34,14 @@ module RPEFT
           train_on_prompt: train_on_prompt,
           quantization: quantization,
           checkpoints: checkpoints,
-          resume: resume
+          resume: resume,
+          early_stopping_patience: early_stopping_patience
         }
         model = Arguments.model(model, 'model')
         output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
         validate_options(options)
         validate_resume(resume, output_dir)
+        validate_early_stopping(early_stopping_patience, eval_dataset, resume)
         training_dataset = Dataset.coerce(dataset)
         evaluation_dataset = coerce_eval_dataset(eval_dataset, training_dataset)
         adapter_dir = prepare_output_dir(output_dir)
@@ -135,13 +137,24 @@ module RPEFT
         raise ConfigurationError, 'resume: true requires an explicit output_dir: to find the previous checkpoints'
       end
 
-      # A chat transcript is rendered with the chat template and plain text is not, so a loss measured on one
-      # says little about a model trained on the other.
+      def validate_early_stopping(patience, eval_dataset, resume)
+        return if patience.nil?
+
+        if !patience.is_a?(Integer) || !patience.positive?
+          raise ConfigurationError, "early_stopping_patience must be a positive Integer, got #{patience.inspect}"
+        end
+        raise ConfigurationError, 'early_stopping_patience requires an eval_dataset: whose loss tells when to stop' unless eval_dataset
+        return unless resume
+
+        # The best adapter so far is kept in memory, so it is gone with the run that is resumed.
+        raise ConfigurationError, 'early_stopping_patience cannot be combined with resume: true'
+      end
+
       def coerce_eval_dataset(eval_dataset, training_dataset)
         return nil unless eval_dataset
 
         dataset = Dataset.coerce(eval_dataset)
-        return dataset if dataset.messages? == training_dataset.messages?
+        return dataset if Dataset.comparable?(dataset.format, training_dataset.format)
 
         # Raised before train assigns the dataset, so its ensure clause cannot discard it.
         dataset.discard unless dataset.equal?(eval_dataset)
@@ -174,6 +187,7 @@ module RPEFT
           'trust_remote_code' => false,
           'save_strategy' => options[:checkpoints] ? 'epoch' : 'no',
           'resume_from_checkpoint' => options[:resume],
+          'early_stopping_patience' => options[:early_stopping_patience],
           'lora' => {
             'r' => options[:rank],
             'alpha' => options[:alpha],
@@ -239,6 +253,10 @@ module RPEFT
             'device' => result['device'] || device.to_s,
             'train_loss' => result['final_loss'],
             'eval_loss' => result['eval_loss'],
+            'completed_epochs' => result['completed_epochs'],
+            'early_stopping_patience' => options[:early_stopping_patience],
+            'best_epoch' => result['best_epoch'],
+            'stopped_early' => result['stopped_early'],
             'duration_seconds' => result['train_runtime_seconds'],
             'history' => result['history']
           }

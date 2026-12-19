@@ -85,7 +85,7 @@ module RPEFT
         elsif dataset.is_a?(Enumerable)
           from_records(dataset)
         else
-          from_file(File.expand_path(Arguments.path(dataset, 'dataset')))
+          from_file(Dataset.source_file(Arguments.path(dataset, 'dataset')))
         end
         prepared = true
       ensure
@@ -161,8 +161,6 @@ module RPEFT
       end
 
       def from_file(path)
-        raise DatasetError, "dataset file not found: #{path}" unless File.file?(path)
-
         first = first_record(path)
         return unless first
 

@@ -51,7 +51,7 @@ class TestCLILoRATrain < RPEFTTest
 
     assert_equal 0, status
     assert_includes out, "Adapter saved to #{output}"
-    assert_includes out, 'Final training loss:'
+    assert_includes out, 'Training loss (average): 2.5000'
 
     _name, config = @backend.calls.find { |call| call.first == :train_lora }
     assert_equal 'fake/model', config['base_model']
@@ -151,6 +151,97 @@ class TestCLILoRATrain < RPEFTTest
     assert_includes out, "Errors:    1 error that would stop training\n  has no example left to train on: every one is skipped\n"
   end
 
+  def test_prints_the_validation_loss_and_which_epoch_was_kept
+    output = File.join(@workdir, 'adapter')
+    arguments = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--eval-dataset', @dataset, '--output', output, '--epochs', '10', '--device', 'cpu']
+
+    _status, out, = run_cli(arguments)
+
+    assert_equal 'Validation loss: 2.7500', out.lines.last.chomp
+
+    status, out, = run_cli([*arguments, '--early-stopping-patience', '2'])
+
+    assert_equal 0, status
+    assert_equal 'Validation loss: 2.7500 (epoch 1 of 10, the lowest)', out.lines.last.chomp
+    assert_equal [@dataset, 2], @backend.calls.last.last.values_at('eval_dataset_path', 'early_stopping_patience')
+
+    stopped = FakeBackend.new
+    stopped.define_singleton_method(:train_lora) do |config, &block|
+      super(config, &block).merge('best_epoch' => 4, 'completed_epochs' => 6, 'stopped_early' => true)
+    end
+    RPEFT.backend = stopped
+    _status, out, = run_cli([*arguments, '--early-stopping-patience', '2'])
+
+    assert_equal 'Validation loss: 2.7500 (epoch 4, the lowest; stopped early after epoch 6 of 10)', out.lines.last.chomp
+  end
+
+  def test_early_stopping_patience_is_a_usage_error_without_an_eval_dataset
+    status, _out, err = run_cli(
+      ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--early-stopping-patience', '2']
+    )
+
+    assert_equal 2, status
+    assert_equal 'rpeft: --early-stopping-patience requires --eval-dataset', err.lines.first.chomp
+    assert_empty @backend.calls
+  end
+
+  def test_dry_run_checks_the_eval_dataset_too
+    validation = File.join(@workdir, 'validation.jsonl')
+    File.write(validation, %({"instruction":"Say hi","output":"hi"}\n))
+
+    status, out, = dry_run(@dataset, validation)
+
+    assert_equal 0, status
+    assert_equal ["Dataset:   #{@dataset}", "Dataset:   #{validation}", 'Formats:   can be used together'], out.lines(chomp: true).grep(/\A(Dataset|Formats):/)
+    assert_equal(2, @backend.calls.count { |name, _| name == :check_dataset })
+  end
+
+  def test_dry_run_tells_formats_that_training_would_refuse_together
+    validation = File.join(@workdir, 'validation.jsonl')
+    File.write(validation, %({"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}\n))
+
+    status, out, = dry_run(@dataset, validation)
+
+    assert_equal 1, status
+    assert_equal 'Formats:   cannot be used together', out.lines.last.chomp
+  end
+
+  def test_dry_run_goes_on_past_a_file_it_cannot_read_and_keeps_its_name_on_one_line
+    forged = File.join(@workdir, "a\nErrors:    none\r\e[2J.jsonl")
+    shown = "#{@workdir}/a\\nErrors:    none\\x0D\\x1B[2J.jsonl"
+
+    {"dataset file not found: #{shown}" => nil, "dataset file cannot be read: #{shown} (Permission denied)" => 0o000}.each do |message, mode|
+      next if mode && Process.uid.zero?
+
+      if mode
+        File.write(forged, %({"text":"hi"}\n))
+        File.chmod(mode, forged)
+      end
+      [[forged, @dataset], [@dataset, forged]].each do |paths|
+        RPEFT.backend = @backend = FakeBackend.new
+        status, out, err = dry_run(*paths)
+
+        assert_equal 1, status
+        assert_equal "rpeft: #{message}\n", err
+        assert_includes out.lines(chomp: true), "Dataset:   #{shown}"
+        assert_equal(1, out.lines.count { |line| line.start_with?('Errors:') })
+        assert_equal([:check_dataset], @backend.calls.map(&:first))
+      end
+    end
+  end
+
+  def test_dry_run_ends_at_a_model_that_cannot_be_loaded
+    attempts = 0
+    RPEFT.backend.define_singleton_method(:check_dataset) do |_config|
+      attempts += 1
+      raise RPEFT::ModelLoadError, 'no such model'
+    end
+
+    status, _out, err = dry_run(@dataset, @dataset)
+
+    assert_equal [1, 1, "rpeft: no such model\n"], [status, attempts, err]
+  end
+
   def test_dry_run_needs_no_output_directory_but_a_model_and_a_dataset
     status, _out, err = run_cli(%w(lora train --dry-run))
 
@@ -166,5 +257,11 @@ class TestCLILoRATrain < RPEFTTest
 
     assert_equal 1, status
     assert_includes err, 'loss exploded'
+  end
+
+  private
+
+  def dry_run(dataset, eval_dataset)
+    run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', dataset, '--eval-dataset', eval_dataset])
   end
 end

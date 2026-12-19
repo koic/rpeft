@@ -15,7 +15,8 @@ def check_dataset(config):
     training is collected as an error instead of stopping the check. The messages are RPEFT's own, never the text
     of an exception, which a tokenizer or chat template may fill with the dataset's contents.
     """
-    tokenizer = _models.load_tokenizer(config["model"], trust_remote_code=config.get("trust_remote_code", False))
+    with stage("model_load"):
+        tokenizer = _models.load_tokenizer(config["model"], trust_remote_code=config.get("trust_remote_code", False))
 
     with stage("dataset"):
         dataset_format = config["dataset_format"]
