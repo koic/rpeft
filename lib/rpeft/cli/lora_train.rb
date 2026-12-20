@@ -98,7 +98,7 @@ module RPEFT
 
         adapter = LoRA.train(**train_options)
 
-        @out.puts "Adapter saved to #{adapter.path}"
+        @out.puts "Adapter saved to #{printable(adapter.path)}"
         training = adapter.metadata['training']
         @out.puts format('Training loss (average): %.4f', training['train_loss']) if training['train_loss']
         @out.puts "#{format('Validation loss: %.4f', training['eval_loss'])}#{best_epoch(training)}" if training['eval_loss']

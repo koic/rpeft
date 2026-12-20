@@ -32,7 +32,7 @@ module RPEFT
         adapter = LoRA::Adapter.load(options[:adapter], base_model: options[:model])
         model = adapter.merge(output_dir: options[:output])
 
-        @out.puts "Merged model saved to #{model.path}"
+        @out.puts "Merged model saved to #{printable(model.path)}"
         0
       end
     end

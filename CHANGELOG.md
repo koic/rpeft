@@ -8,6 +8,7 @@
 - `rpeft lora train` accepts `--eval-dataset` and `--early-stopping-patience` and prints the validation loss. `--dry-run` checks the evaluation dataset too
 - `rpeft lora train` labels the training loss it prints as the average over the run, which it always was, rather than the final one
 - A dataset file that cannot be read raises `RPEFT::DatasetError`, and a dataset check whose tokenizer cannot be loaded raises `RPEFT::ModelLoadError`
+- `rpeft lora train` and `rpeft lora merge` show control characters in the name of the output directory instead of sending them to the terminal
 
 ## 0.10.0 (2026-12-20)
 

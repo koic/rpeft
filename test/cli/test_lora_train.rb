@@ -62,6 +62,15 @@ class TestCLILoRATrain < RPEFTTest
     refute config['train_on_prompt']
   end
 
+  def test_shows_control_characters_in_the_name_of_the_output_directory
+    status, out, = run_cli(
+      ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, "a\e[2J"), '--device', 'cpu']
+    )
+
+    assert_equal 0, status
+    assert_includes out, "Adapter saved to #{@workdir}/a\\x1B[2J\n"
+  end
+
   def test_train_on_prompt_flag_trains_on_the_prompts_too
     status, = run_cli(['lora', 'train', '--model', 'fake/model', '--dataset', @dataset,
                        '--output', File.join(@workdir, 'adapter'), '--device', 'cpu', '--train-on-prompt'])
