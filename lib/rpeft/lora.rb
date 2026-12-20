@@ -21,7 +21,7 @@ module RPEFT
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -35,13 +35,15 @@ module RPEFT
           quantization: quantization,
           checkpoints: checkpoints,
           resume: resume,
-          early_stopping_patience: early_stopping_patience
+          early_stopping_patience: early_stopping_patience,
+          eval_split: eval_split
         }
         model = Arguments.model(model, 'model')
         output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
         validate_options(options)
         validate_resume(resume, output_dir)
-        validate_early_stopping(early_stopping_patience, eval_dataset, resume)
+        validate_eval_split(eval_split, eval_dataset)
+        validate_early_stopping(early_stopping_patience, eval_dataset || eval_split, resume)
         training_dataset = Dataset.coerce(dataset)
         evaluation_dataset = coerce_eval_dataset(eval_dataset, training_dataset)
         adapter_dir = prepare_output_dir(output_dir)
@@ -137,13 +139,20 @@ module RPEFT
         raise ConfigurationError, 'resume: true requires an explicit output_dir: to find the previous checkpoints'
       end
 
-      def validate_early_stopping(patience, eval_dataset, resume)
+      def validate_eval_split(eval_split, eval_dataset)
+        Dataset.validate_split(eval_split)
+        return if eval_split.nil? || !eval_dataset
+
+        raise ConfigurationError, 'eval_split: holds out a part of dataset:, so it cannot be combined with an eval_dataset:'
+      end
+
+      def validate_early_stopping(patience, evaluated, resume)
         return if patience.nil?
 
         if !patience.is_a?(Integer) || !patience.positive?
           raise ConfigurationError, "early_stopping_patience must be a positive Integer, got #{patience.inspect}"
         end
-        raise ConfigurationError, 'early_stopping_patience requires an eval_dataset: whose loss tells when to stop' unless eval_dataset
+        raise ConfigurationError, 'early_stopping_patience requires an eval_dataset: or eval_split:, whose loss tells when to stop' unless evaluated
         return unless resume
 
         # The best adapter so far is kept in memory, so it is gone with the run that is resumed.
@@ -188,6 +197,7 @@ module RPEFT
           'save_strategy' => options[:checkpoints] ? 'epoch' : 'no',
           'resume_from_checkpoint' => options[:resume],
           'early_stopping_patience' => options[:early_stopping_patience],
+          'eval_split' => options[:eval_split],
           'lora' => {
             'r' => options[:rank],
             'alpha' => options[:alpha],
@@ -250,6 +260,8 @@ module RPEFT
             'quantization' => result['quantization'],
             'skipped_examples' => result['skipped_examples'],
             'eval_skipped_examples' => result['eval_skipped_examples'],
+            'eval_split' => options[:eval_split],
+            'eval_examples' => result['eval_examples'],
             'device' => result['device'] || device.to_s,
             'train_loss' => result['final_loss'],
             'eval_loss' => result['eval_loss'],

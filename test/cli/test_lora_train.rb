@@ -181,7 +181,45 @@ class TestCLILoRATrain < RPEFTTest
     )
 
     assert_equal 2, status
-    assert_equal 'rpeft: --early-stopping-patience requires --eval-dataset', err.lines.first.chomp
+    assert_equal 'rpeft: --early-stopping-patience requires --eval-dataset or --eval-split', err.lines.first.chomp
+    assert_empty @backend.calls
+  end
+
+  def test_eval_split_stands_in_for_an_eval_dataset
+    arguments = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--device', 'cpu', '--eval-split', '0.1']
+
+    status, out, = run_cli([*arguments, '--early-stopping-patience', '2'])
+
+    assert_equal 0, status
+    assert_includes out, 'Validation loss: 2.7500 (epoch 1 of 3, the lowest)'
+    assert_equal [nil, 0.1, 2], @backend.calls.last.last.values_at('eval_dataset_path', 'eval_split', 'early_stopping_patience')
+
+    status, _out, err = run_cli([*arguments, '--eval-dataset', @dataset])
+
+    assert_equal 2, status
+    assert_equal 'rpeft: --eval-split cannot be combined with --eval-dataset', err.lines.first.chomp
+  end
+
+  def test_dry_run_tells_how_the_dataset_would_be_split
+    arguments = ['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset, '--eval-split']
+    # Three records, of which the examples kept are split.
+    {
+      [3, '0.5'] => [0, '2 held out, which leaves 1 example to train on'], [2, '0.5'] => [0, '1 held out, which leaves 1 example to train on'],
+      [3, '0.9'] => [1, '3 held out, which leaves none to train on'], [1, '0.1'] => [1, '1 held out, which leaves none to train on']
+    }.each do |(kept, share), (expected, split)|
+      RPEFT.backend = FakeBackend.new(responses: {check_dataset: {
+                                        'records' => 3, 'kept' => kept, 'tokens' => nil, 'error_count' => 0, 'skipped_count' => 3 - kept, 'errors' => [],
+                                        'skipped' => Array.new(3 - kept) { |index| {'line' => index + 1, 'record' => index + 1} }
+                                      }})
+      status, out, = run_cli([*arguments, share])
+
+      assert_equal [expected, "Split:     #{split}"], [status, out.lines.last.chomp]
+    end
+    RPEFT.backend = @backend
+    status, _out, err = run_cli([*arguments, '1.5'])
+
+    assert_equal 1, status
+    assert_match(/eval_split must be a Float between/, err)
     assert_empty @backend.calls
   end
 

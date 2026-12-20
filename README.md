@@ -10,7 +10,7 @@ It is an independent project, not affiliated with Hugging Face.
 ## Features
 
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
-- Early stopping at the epoch with the lowest validation loss
+- Early stopping at the epoch with the lowest validation loss, measured on a share of the dataset held out for it
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
@@ -161,7 +161,7 @@ Given examples to evaluate on and a patience, training finds the right number by
 adapter = RPEFT::LoRA.train(
   model: 'Qwen/Qwen2.5-Coder-0.5B',
   dataset: 'train.jsonl',
-  eval_dataset: 'validation.jsonl', # Examples held out of training to evaluate on
+  eval_split: 0.1, # A tenth of the examples, held out of training to evaluate on
   epochs: 15, # At most
   early_stopping_patience: 2 # Stop after 2 epochs in a row that bring no improvement
 )
@@ -179,6 +179,10 @@ The adapter is evaluated after every epoch on the examples held out. Their valid
 
 The adapter returned is that of epoch 10, not of the last one. A patience of 2 or 3 is a good start, as a single worse epoch may be chance.
 
+- `eval_dataset:` takes a dataset of your own instead of `eval_split:`. Prefer it when the examples to evaluate on should be picked by hand or scored with [`#evaluate`](#evaluation) afterwards,
+  or when near-duplicates, such as rephrased questions, must not end up on both sides
+- Which examples `eval_split:` holds out is random, but the same for the same data and options. Resume a run with `resume: true` only with both unchanged, `max_length:` and `train_on_prompt:` included,
+  or it may train on examples the first run held out
 - Without `early_stopping_patience:`, the validation loss is only measured, and the adapter of the last epoch is kept. `adapter.metadata['training']` has both losses as `train_loss` and `eval_loss`:
   a validation loss far above the training loss is a sign of memorizing
 - A patience of `epochs:` or more never stops early and only keeps the best epoch
@@ -343,6 +347,7 @@ is refused, since disabling it does not give the base model back.
 | `train_on_prompt:`         | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)     |
 | `quantization:`            | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))      |
 | `eval_dataset:`            | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation        |
+| `eval_split:`              | `nil`   | Hold this share of `dataset:` out for evaluation instead, such as `0.1`                 |
 | `early_stopping_patience:` | `nil`   | Stop after this many epochs without a lower validation loss, and keep the best epoch    |
 | `checkpoints:`             | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends     |
 | `resume:`                  | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
@@ -578,7 +583,8 @@ $ rpeft lora train \
     --output ruby-lora
 ```
 
-`--eval-dataset` measures the validation loss after every epoch, and `--early-stopping-patience` stops once it no longer falls and keeps the best epoch:
+`--eval-dataset` measures the validation loss after every epoch, and `--early-stopping-patience` stops once it no longer falls and keeps the best epoch.
+`--eval-split 0.1` holds out a tenth of `--dataset` instead of reading a second file:
 
 ```console
 $ rpeft lora train \
@@ -611,7 +617,7 @@ Skipped:   none
 Errors:    none
 ```
 
-With `--eval-dataset`, both datasets are checked, and whether their formats can be used together.
+With `--eval-dataset`, both datasets are checked, and whether their formats can be used together. With `--eval-split`, it prints how many examples are trained on and held out.
 
 `lora merge` reads the base model from the metadata recorded in the adapter directory; pass `--model` to override it (for example, for adapters produced by plain PEFT).
 

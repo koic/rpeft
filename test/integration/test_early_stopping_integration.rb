@@ -147,6 +147,62 @@ class TestEarlyStoppingIntegration < Minitest::Test
     refute saved_weights_equal_those_of_epoch?(1, adapter)
   end
 
+  def test_eval_split_holds_out_the_same_examples_every_time_and_trains_on_the_others
+    records = Array.new(10) { |number| {text: "Ruby number #{number}"} }
+    texts = records.map { |record| record[:text] }
+    splits = Array.new(2) { |run|
+      record_datasets
+      adapter = train([4.0, 4.5], patience: 1, epochs: 3, dataset: records, eval_dataset: nil, eval_split: 0.25, output: "split-#{run}")
+
+      # Datasets rounds the share held out up.
+      assert_equal [0.25, 3, 1, true], training(adapter, 'eval_split', 'eval_examples', 'best_epoch', 'stopped_early')
+      JSON.parse(PyCall.eval('json.dumps(rpeft_test_datasets)'))
+    }
+    trained, held = splits.first
+
+    assert_equal splits.first, splits.last
+    assert_equal [7, 3], [trained.size, held.size]
+    assert_equal texts, (trained + held).sort
+    refute_equal texts.last(3), held, 'the examples held out are not merely the last ones'
+  ensure
+    PyCall.exec('transformers.Trainer.__init__ = rpeft_test_init')
+  end
+
+  def test_a_resumed_run_holds_out_the_examples_the_first_one_did
+    records = Array.new(10) { |number| {text: "Ruby number #{number}"} }
+    record_datasets
+    options = {patience: nil, epochs: 3, dataset: records, eval_dataset: nil, eval_split: 0.25, checkpoints: true}
+    assert_raises(ArgumentError) do
+      train([4.0, 4.5, 5.0], **options) { |progress| raise ArgumentError, 'stop' if progress.eval_loss&.>(4.2) }
+    end
+    first = JSON.parse(PyCall.eval('json.dumps(rpeft_test_datasets)'))
+    PyCall.exec('rpeft_test_datasets.clear()')
+    train([], **options, resume: true)
+
+    assert_equal first, JSON.parse(PyCall.eval('json.dumps(rpeft_test_datasets)'))
+  ensure
+    PyCall.exec('transformers.Trainer.__init__ = rpeft_test_init')
+  end
+
+  def test_eval_split_refuses_to_leave_nothing_to_train_on
+    # The second record of the last dataset has no answer, so it is skipped and leaves a single example to split.
+    skipped = {messages: [{role: 'assistant', content: 'A greeting alone.'}]}
+    {[CHAT.first] => [0.5, 1, 1], ([CHAT.first] * 3) => [0.9, 3, 3], [CHAT.first, skipped] => [0.5, 1, 1]}.each do |dataset, (share, held, examples)|
+      error = assert_raises(RPEFT::DatasetError) { train([], patience: nil, epochs: 1, dataset: dataset, eval_dataset: nil, eval_split: share) }
+
+      assert_match(/eval_split #{share} holds out #{held} of #{examples} examples, which leaves none to train on/, error.message)
+    end
+    train([], patience: nil, epochs: 1, dataset: CHAT, eval_dataset: nil, eval_split: 0.5)
+  end
+
+  def test_eval_split_warns_of_examples_on_both_sides
+    _out, err = capture_subprocess_io {
+      train([], patience: nil, epochs: 1, dataset: [CHAT.first] * 4, eval_dataset: nil, eval_split: 0.5)
+    }
+
+    assert_includes err, 'rpeft: 2 of the 2 examples held out also occur among those trained on'
+  end
+
   def test_check_dataset_tells_a_model_it_cannot_load_from_a_bad_dataset
     assert_raises(RPEFT::ModelLoadError) do
       RPEFT::LoRA.check_dataset(model: File.join(@workdir, 'missing'), dataset: CHAT)
@@ -155,12 +211,12 @@ class TestEarlyStoppingIntegration < Minitest::Test
 
   private
 
-  def train(losses, patience:, epochs:, model: TINY_QWEN2, output: 'adapter', quantization: nil, &block)
+  def train(losses, patience:, epochs:, model: TINY_QWEN2, output: 'adapter', dataset: CHAT, eval_dataset: CHAT, **options, &block)
     python_losses = losses.map { |loss| "float('#{loss.to_s.sub('Infinity', 'inf')}')" }.join(', ')
     PyCall.exec("rpeft_test_losses[:] = [#{python_losses}]; rpeft_test_weights.clear(); rpeft_test_measured.clear(); rpeft_test_devices.clear()")
     RPEFT::LoRA.train(
-      model: model, dataset: CHAT, eval_dataset: CHAT, output_dir: File.join(@workdir, output), rank: 2, epochs: epochs, batch_size: 2,
-      learning_rate: 0.05, max_length: 64, device: :cpu, quantization: quantization, early_stopping_patience: patience, &block
+      model: model, dataset: dataset, eval_dataset: eval_dataset, output_dir: File.join(@workdir, output), rank: 2, epochs: epochs, batch_size: 2,
+      learning_rate: 0.05, max_length: 64, device: :cpu, early_stopping_patience: patience, **options, &block
     )
   end
 
@@ -195,6 +251,23 @@ class TestEarlyStoppingIntegration < Minitest::Test
       def rpeft_test_shapes(path):
           from safetensors.torch import load_file
           return {name: list(tensor.shape) for name, tensor in load_file(path).items()}
+    PYTHON
+  end
+
+  # The text of the examples each Trainer is given to train on, and to evaluate.
+  def record_datasets
+    PyCall.exec(<<~PYTHON)
+      import json
+      rpeft_test_datasets = []
+      if "rpeft_test_init" not in globals():
+          rpeft_test_init = transformers.Trainer.__init__
+      def rpeft_test_recording_init(self, *args, **kwargs):
+          from rpeft_backend import _models
+          tokenizer = _models.load_tokenizer("#{TINY_QWEN2}")
+          for name in ("train_dataset", "eval_dataset"):
+              rpeft_test_datasets.append([tokenizer.decode(example["input_ids"], skip_special_tokens=True) for example in kwargs[name]])
+          rpeft_test_init(self, *args, **kwargs)
+      transformers.Trainer.__init__ = rpeft_test_recording_init
     PYTHON
   end
 

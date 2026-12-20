@@ -1343,6 +1343,7 @@ class TestLoRAIntegration < Minitest::Test
       output_dir: File.join(@workdir, 'adapter'),
       rank: 2,
       epochs: 1,
+      eval_split: 0.5,
       batch_size: 2,
       max_length: 64,
       device: :cpu

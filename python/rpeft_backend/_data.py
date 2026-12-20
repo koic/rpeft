@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 
 from . import _chat, _models
@@ -50,6 +51,35 @@ def load_tokenized_dataset(
             )
 
         return Dataset.from_list(examples), skipped
+
+
+def hold_out(dataset, share, seed):
+    """Splits share of a tokenized dataset off for evaluation and returns what is left to train on, and that share.
+
+    The same dataset, share, and seed always hold out the same examples, so a resumed run goes on with its own split.
+    """
+    with stage("dataset"):
+        # As Datasets rounds; RPEFT::Dataset.split_sizes is the same rule for the dry run.
+        held = math.ceil(share * len(dataset))
+        if held >= len(dataset):
+            raise BackendError(
+                "dataset", "eval_split %g holds out %d of %d examples, which leaves none to train on" % (share, held, len(dataset))
+            )
+
+        parts = dataset.train_test_split(test_size=share, shuffle=True, seed=seed, load_from_cache_file=False)
+        trained = {_identity(example) for example in parts["train"]}
+        repeated = sum(_identity(example) in trained for example in parts["test"])
+        if repeated:
+            print(
+                "rpeft: %d of the %d examples held out also occur among those trained on, "
+                "so the validation loss looks better than it is" % (repeated, held),
+                file=sys.stderr,
+            )
+        return parts["train"], parts["test"]
+
+
+def _identity(example):
+    return tuple(example["input_ids"]), tuple(example["labels"])
 
 
 def encoding_rules(tokenizer, dataset_format, max_length):

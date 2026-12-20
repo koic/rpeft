@@ -33,6 +33,8 @@ def train_lora(config, on_progress=None):
         eval_skipped = None
         if config.get("eval_dataset_path"):
             eval_dataset, eval_skipped = _load_dataset(config, tokenizer, "eval_dataset")
+        elif config.get("eval_split") is not None:
+            dataset, eval_dataset = _data.hold_out(dataset, config["eval_split"], config.get("seed", 42))
 
         with stage("training"):
             token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
@@ -82,6 +84,7 @@ def train_lora(config, on_progress=None):
         )
         result["history"] = history
         result["quantization"] = quantization
+        result["eval_examples"] = len(eval_dataset) if eval_dataset is not None else None
         result["completed_epochs"] = completed_epochs
         result["best_epoch"] = stopping.best_epoch if stopping is not None else None
         # Patience running out at the last epoch cut nothing short.

@@ -106,6 +106,24 @@ module RPEFT
       (format == :messages) == (other == :messages)
     end
 
+    # @api private
+    #
+    # Whether eval_split: is a share a dataset can be split by. Shared with the CLI's dry run.
+    def self.validate_split(share)
+      return if share.nil? || (share.is_a?(Float) && share.positive? && share < 1)
+
+      raise ConfigurationError, "eval_split must be a Float between 0.0 and 1.0, both excluded, got #{share.inspect}"
+    end
+
+    # @api private
+    #
+    # How many of this many examples eval_split: leaves to train on and how many it holds out, as the backend splits them.
+    def self.split_sizes(examples, share)
+      held = (share * examples).ceil
+
+      [examples - held, held]
+    end
+
     # name is the file name the dataset came from, recorded in the adapter metadata;
     # nil for in-memory records, which have no file of their own.
     attr_reader :path, :format, :name

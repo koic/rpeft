@@ -6,7 +6,7 @@ module RPEFT
     class LoRATrain < Command
       PASSTHROUGH_OPTIONS = %i(
         rank alpha dropout target_modules epochs batch_size learning_rate max_length train_on_prompt quantization device
-        eval_dataset early_stopping_patience
+        eval_dataset eval_split early_stopping_patience
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
@@ -25,6 +25,9 @@ module RPEFT
           end
           o.on('--eval-dataset FILE', 'Validation dataset held out of training, evaluated after every epoch') do |v|
             options[:eval_dataset] = v
+          end
+          o.on('--eval-split F', Float, 'Hold this share of the dataset out for evaluation instead, such as 0.1') do |v|
+            options[:eval_split] = v
           end
           o.on('--early-stopping-patience N', Integer, 'Stop after N epochs without a lower validation loss, and keep the best epoch') do |v|
             options[:early_stopping_patience] = v
@@ -78,9 +81,10 @@ module RPEFT
       end
 
       def usage_violation(options)
-        return if !options.key?(:early_stopping_patience) || options.key?(:eval_dataset)
+        return '--eval-split cannot be combined with --eval-dataset' if options.key?(:eval_split) && options.key?(:eval_dataset)
+        return if !options.key?(:early_stopping_patience) || options.key?(:eval_dataset) || options.key?(:eval_split)
 
-        '--early-stopping-patience requires --eval-dataset'
+        '--early-stopping-patience requires --eval-dataset or --eval-split'
       end
 
       def execute(options)
@@ -110,7 +114,11 @@ module RPEFT
       end
 
       def dry_run(options)
-        return check(options[:dataset], options)&.ok? ? 0 : 1 unless options.key?(:eval_dataset)
+        Dataset.validate_split(options[:eval_split])
+        unless options.key?(:eval_dataset)
+          report = check(options[:dataset], options)
+          return report&.ok? && splits?(report, options[:eval_split]) ? 0 : 1
+        end
 
         reports = options.values_at(:dataset, :eval_dataset).map { |path|
           @out.puts "Dataset:   #{one_line(path)}"
@@ -120,6 +128,14 @@ module RPEFT
         comparable = formats.size < 2 || Dataset.comparable?(*formats)
         @out.puts "Formats:   #{comparable ? 'can' : 'cannot'} be used together" if formats.size == 2
         comparable && reports.all? { |report| report&.ok? } ? 0 : 1
+      end
+
+      def splits?(report, share)
+        return true unless share
+
+        trained, held = Dataset.split_sizes(report.kept, share)
+        @out.puts "Split:     #{held} held out, which leaves #{trained.zero? ? 'none' : count(trained, 'example')} to train on"
+        trained.positive?
       end
 
       # Prints the report on one dataset and returns it, or nil when the file cannot be read at all.

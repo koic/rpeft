@@ -538,6 +538,24 @@ class TestLoRATrain < RPEFTTest
     assert_equal [nil, nil, nil], adapter.metadata['training'].values_at('early_stopping_patience', 'best_epoch', 'stopped_early')
   end
 
+  def test_eval_split_reaches_the_backend_and_the_metadata
+    adapter = train(eval_split: 0.25, early_stopping_patience: 1)
+
+    assert_in_delta 0.25, @backend.calls.last.last['eval_split']
+    assert_nil @backend.calls.last.last['eval_dataset_path']
+    assert_equal [0.25, 1, nil], adapter.metadata['training'].values_at('eval_split', 'eval_examples', 'eval_skipped_examples')
+  end
+
+  def test_refuses_an_eval_split_that_is_no_share_or_beside_an_eval_dataset
+    [0.0, 1.0, 1.5, -0.1, Float::NAN, 1, '0.1', true].each do |eval_split|
+      error = assert_raises(RPEFT::ConfigurationError) { train(eval_split: eval_split) }
+      assert_match(/eval_split must be a Float between 0.0 and 1.0/, error.message)
+    end
+    error = assert_raises(RPEFT::ConfigurationError) { train(eval_split: 0.1, eval_dataset: @dataset) }
+    assert_match(/cannot be combined with an eval_dataset:/, error.message)
+    assert_empty @backend.calls
+  end
+
   def test_refuses_an_early_stopping_it_cannot_do_before_reaching_the_backend
     [0, -1, 1.5, '2', true].each do |patience|
       error = assert_raises(RPEFT::ConfigurationError) { train(eval_dataset: @dataset, early_stopping_patience: patience) }

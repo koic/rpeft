@@ -4,6 +4,7 @@
 
 - `RPEFT::LoRA.train` accepts `early_stopping_patience:`, which stops training after that many epochs without a lower validation loss
   and keeps the adapter of the best epoch instead of the last one
+- `RPEFT::LoRA.train` accepts `eval_split:` (`--eval-split`), which holds a share of the dataset out of training and evaluates against it
 - `rpeft lora train` accepts `--eval-dataset` and `--early-stopping-patience` and prints the validation loss. `--dry-run` checks the evaluation dataset too
 - `rpeft lora train` labels the training loss it prints as the average over the run, which it always was, rather than the final one
 - A dataset file that cannot be read raises `RPEFT::DatasetError`, and a dataset check whose tokenizer cannot be loaded raises `RPEFT::ModelLoadError`
