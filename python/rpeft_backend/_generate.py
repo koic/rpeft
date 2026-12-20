@@ -1,10 +1,10 @@
 import gc
 
-from . import _chat, _device, _models
+from . import _chat, _device, _models, _streaming
 from ._errors import stage
 
 
-def generate(config):
+def generate(config, on_text=None):
     resolved = _device.resolve_device(config.get("device"))
     device = resolved["device"]
     dtype = resolved["dtype"]
@@ -21,7 +21,7 @@ def generate(config):
 
             messages = config.get("messages")
             prompt = prepare(tokenizer, model, messages=messages) if messages else prepare(tokenizer, model, prompt=config["prompt"])
-            answer = complete(tokenizer, model, device, prompt, options(tokenizer, config))
+            answer = complete(tokenizer, model, device, prompt, options(tokenizer, config), on_text)
 
         return {
             "completion": answer["text"],
@@ -94,8 +94,11 @@ def prepare(tokenizer, model, prompt=None, messages=None):
     }
 
 
-def complete(tokenizer, model, device, prompt, generation_options):
-    """The completion of a prepared prompt, how many tokens it took, and whether max_new_tokens cut it off."""
+def complete(tokenizer, model, device, prompt, generation_options, on_text=None):
+    """The completion of a prepared prompt, how many tokens it took, and whether max_new_tokens cut it off.
+
+    on_text is called at every step, with a JSON string holding the text written since, and may return "stop".
+    """
     import torch
 
     generation_options = dict(generation_options)
@@ -104,23 +107,34 @@ def complete(tokenizer, model, device, prompt, generation_options):
 
     input_ids = torch.tensor([_models.encode(tokenizer, prompt["text"], prompt["add_special_tokens"])], device=device)
     inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
-    with torch.no_grad():
-        output_ids = model.generate(**inputs, **generation_options)
-    completion_ids = output_ids[0][input_ids.shape[1]:].tolist()
-
-    # The answer ends at its first stop token. Beam search returning several sequences pads a shorter one after it
-    # to the length of the longest, which is not part of the answer.
     stops = prompt["eos_token_ids"] or _chat.stop_token_ids(model.generation_config)
-    stop = next((index for index, token in enumerate(completion_ids) if token in stops), None)
-    if stop is not None:
-        completion_ids = completion_ids[: stop + 1]
+
+    def cut(ids):
+        # The answer ends at its first stop token. A generation returning several sequences pads a shorter one after it
+        # to the length of the longest, which is not part of the answer.
+        stop = next((index for index, token in enumerate(ids) if token in stops), None)
+        return ids if stop is None else ids[: stop + 1]
+
+    criteria = {}
+    if on_text is not None:
+        from transformers import StoppingCriteriaList
+
+        pieces = _streaming.pieces(tokenizer, model, input_ids.shape[1], cut, generation_options, on_text)
+        criteria["stopping_criteria"] = StoppingCriteriaList([pieces])
+    with torch.no_grad():
+        output_ids = model.generate(**inputs, **generation_options, **criteria)
+    completion_ids = cut(output_ids[0][input_ids.shape[1]:].tolist())
+    stopped = bool(completion_ids) and completion_ids[-1] in stops
     reached = len(completion_ids) >= generation_options["max_new_tokens"]
     # A generation config may force an EOS as the last token the limit allows, which ends an answer the model had not
     # finished. An answer at the limit then counts as cut off, even the rare one the model would have ended there.
     forced = getattr(model.generation_config, "forced_eos_token_id", None) is not None
-    finished = stop is not None and not (reached and forced)
+    finished = stopped and not (reached and forced)
+    text = str(tokenizer.decode(completion_ids, skip_special_tokens=True))
+    if on_text is not None:
+        pieces.finish(text)
     return {
-        "text": str(tokenizer.decode(completion_ids, skip_special_tokens=True)),
+        "text": text,
         "new_tokens": len(completion_ids),
         "cut_off": reached and not finished,
     }

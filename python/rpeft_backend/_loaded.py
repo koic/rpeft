@@ -28,7 +28,7 @@ def open_model(config):
     return {"handle": handle, "device": device}
 
 
-def generate_loaded(config):
+def generate_loaded(config, on_text=None):
     if config["handle"] not in _models:
         raise BackendError("generation", "the model is not loaded")
     tokenizer, model, device = _models[config["handle"]]
@@ -44,7 +44,7 @@ def generate_loaded(config):
             prompt = _generate.prepare(tokenizer, model, messages=messages)
         else:
             prompt = _generate.prepare(tokenizer, model, prompt=config["prompt"])
-        answer = _generate.complete(tokenizer, model, device, prompt, _generate.options(tokenizer, config))
+        answer = _generate.complete(tokenizer, model, device, prompt, _generate.options(tokenizer, config), on_text)
 
     return {"completion": answer["text"], "new_tokens": answer["new_tokens"]}
 

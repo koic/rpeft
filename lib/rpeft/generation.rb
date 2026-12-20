@@ -12,14 +12,14 @@ module RPEFT
   module Generation
     module_function
 
-    def run(model:, prompt: nil, messages: nil, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, adapter_path: nil, quantization: nil)
+    def run(model:, prompt: nil, messages: nil, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, adapter_path: nil, quantization: nil, &on_text)
       # Everything is validated before Device.resolve, which reaches the backend:
       # a bad argument should not cost a Python round trip.
       request = request_for(prompt: prompt, messages: messages, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed)
       Quantization.validate(quantization)
       loading = loading_for(model: model, device: Device.resolve(device), adapter_path: adapter_path, quantization: quantization)
 
-      RPEFT.backend.generate(loading.merge(request))['completion']
+      RPEFT.backend.generate(loading.merge(request), &on_text)['completion']
     end
 
     # What a generation asks for, validated: the input and how to decode it. Shared with LoadedModel.

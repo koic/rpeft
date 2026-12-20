@@ -138,8 +138,8 @@ module RPEFT
       end
 
       # Generates with the adapter applied on top of the base model, without merging.
-      # Useful for verifying an adapter before producing a merged model.
-      def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil)
+      # Useful for verifying an adapter before producing a merged model. A block is given the text as by Model#generate.
+      def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, &on_text)
         require_base_model
 
         Generation.run(
@@ -151,7 +151,8 @@ module RPEFT
           device: device,
           temperature: temperature,
           top_p: top_p,
-          seed: seed
+          seed: seed,
+          &on_text
         )
       end
 
@@ -207,8 +208,9 @@ module RPEFT
         )
       end
 
-      # Continues a chat transcript with the adapter applied on top of the base model.
-      def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil)
+      # Continues a chat transcript with the adapter applied on top of the base model. A block is given the reply as by
+      # Model#generate.
+      def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, &on_text)
         require_base_model
 
         Generation.run(
@@ -220,7 +222,8 @@ module RPEFT
           device: device,
           temperature: temperature,
           top_p: top_p,
-          seed: seed
+          seed: seed,
+          &on_text
         )
       end
 

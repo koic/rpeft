@@ -67,7 +67,14 @@ module RPEFT
           Model.new(path: options[:model])
         end
 
-        @out.puts printable(target.generate(options[:prompt], **generate_options))
+        last = nil
+        target.generate(options[:prompt], **generate_options) do |text|
+          @out.print printable(text)
+          @out.flush
+          last = text
+        end
+        # As puts would end the whole text.
+        @out.puts unless last&.end_with?("\n")
 
         0
       end

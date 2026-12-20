@@ -87,8 +87,10 @@ module RPEFT
         call(:merge_lora, config, default_error: MergeError)
       end
 
-      def generate(config)
-        call(:generate, config, default_error: GenerationError)
+      def generate(config, &on_text)
+        return call(:generate, config, default_error: GenerationError) unless on_text
+
+        call_back(:generate, config, text_to(on_text), default_error: GenerationError, block: 'the block', run: 'a generation')
       end
 
       def check_dataset(config)
@@ -107,8 +109,10 @@ module RPEFT
         call_for_data(:open_model, config, default_error: ModelLoadError)
       end
 
-      def generate_loaded(config)
-        call_for_data(:generate_loaded, config, default_error: GenerationError)
+      def generate_loaded(config, &on_text)
+        return call_for_data(:generate_loaded, config, default_error: GenerationError) unless on_text
+
+        call_back(:generate_loaded, config, text_to(on_text), default_error: GenerationError, block: 'the block', run: 'a generation', through: :call_for_data)
       end
 
       def close_model(config)
@@ -121,10 +125,17 @@ module RPEFT
 
       private
 
+      # Python calls back at every step, so that a pending Interrupt is raised even while there is no text to give.
+      def text_to(on_text)
+        lambda do |entry|
+          on_text.call(entry['text']) unless entry['text'].empty?
+        end
+      end
+
       # Calls name with a callback that hands each JSON entry Python passes to the block. What the block raises
       # stops the call and is raised from here: an exception crossing into Python is lost, so the callback answers
-      # "stop" instead and the exception is raised once Python is back.
-      def call_back(name, config, on_entry, default_error:, block:, run:)
+      # "stop" instead and the exception is raised once Python is back. through: is the method making the call.
+      def call_back(name, config, on_entry, default_error:, block:, run:, through: :call)
         failure = nil
         callback = lambda do |json|
           next 'stop' if failure
@@ -149,7 +160,7 @@ module RPEFT
           end
         end
         begin
-          result = call(name, config, callback, default_error: default_error)
+          result = send(through, name, config, callback, default_error: default_error)
         rescue default_error
           raise unless failure
         end
@@ -177,13 +188,13 @@ module RPEFT
 
       # For the calls around a loaded model, which run only on the interpreter's thread and return their failures as
       # data, so no Python exception, and nothing it would keep in memory, reaches Ruby.
-      def call_for_data(name, config, default_error:)
+      def call_for_data(name, config, *extra, default_error:)
         # Checked once no other thread is starting Python, and before this one might: until then nobody owns it.
         backend_module do
           require_interpreter_owner
         end
 
-        result = call(name, config, default_error: default_error)
+        result = call(name, config, *extra, default_error: default_error)
         return result unless result['error']
 
         error, cause = ErrorTranslation.from_data(result['error'], default: default_error)

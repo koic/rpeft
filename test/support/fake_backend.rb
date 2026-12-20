@@ -85,16 +85,17 @@ class FakeBackend
     end
   end
 
-  def generate(config)
+  def generate(config, &on_text)
     record(:generate, config)
-    @responses.fetch(:generate) do
+    result = @responses.fetch(:generate) {
       {
         'completion' => 'fake completion',
         'model' => config['model'],
         'device' => config['device'],
         'new_tokens' => 2
       }
-    end
+    }
+    write(result, &on_text)
   end
 
   # Two examples, each answered as the real backend does: to the block as it is done.
@@ -137,9 +138,9 @@ class FakeBackend
     @responses.fetch(:open_model) { {'handle' => @calls.count { |name, _| name == :open_model }, 'device' => config['device']} }
   end
 
-  def generate_loaded(config)
+  def generate_loaded(config, &on_text)
     record(:generate_loaded, config)
-    @responses.fetch(:generate_loaded) { {'completion' => 'fake completion', 'new_tokens' => 2} }
+    write(@responses.fetch(:generate_loaded) { {'completion' => 'fake completion', 'new_tokens' => 2} }, &on_text)
   end
 
   def close_model(config)
@@ -160,6 +161,12 @@ class FakeBackend
   end
 
   private
+
+  # A character at a time, so that nothing can rely on where a piece ends.
+  def write(result, &on_text)
+    result['completion'].each_char(&on_text) if on_text
+    result
+  end
 
   def record(name, argument)
     raise @error if @error

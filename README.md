@@ -274,6 +274,18 @@ A base model is a different matter. `Qwen/Qwen2.5-Coder-0.5B`, for instance, shi
 so prompting it in chat form produces poor output while `#generate` with a plain prompt works well.
 The rule behind this also applies to choosing a dataset format: the prompt at inference should look like the text the model was trained on.
 
+### Streaming
+
+Given a block, `#generate` and `#chat` pass it each piece of text as it is written, and still return the whole:
+
+```ruby
+model.generate(prompt, max_new_tokens: 256) { |text| print text }
+```
+
+The pieces joined are the completion. This works for a `Model`, a `LoRA::Adapter`, and a [`LoadedModel`](#keeping-a-model-loaded), and `rpeft generate` prints its output this way.
+An exception raised in the block ends the generation and is raised from the call, and so does Ctrl-C, at the next token; without a block, Ctrl-C takes effect only once the generation is done.
+Beam search and prompt lookup, when a model's generation config asks for them, and a few tokenizers settle on the text only at the end, so the block is then given all of it in one piece.
+
 ### Keeping a model loaded
 
 `#generate` and `#chat` load the model for every call, which takes seconds to tens of seconds. To ask more than once, open the model:

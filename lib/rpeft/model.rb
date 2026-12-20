@@ -65,7 +65,9 @@ module RPEFT
 
     # Generates a completion for the prompt. Decoding is greedy (and thus deterministic for a given model and prompt)
     # unless temperature or top_p turns sampling on. quantization: :nf4 loads the model in 4-bit, as LoRA.train does.
-    def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil)
+    # A block, if given, is called with each piece of the completion as it is written, and the whole is still returned.
+    # An exception it raises ends the generation and is raised from here, as Ctrl-C does at the next token.
+    def generate(prompt, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil, &on_text)
       Generation.run(
         model: path,
         prompt: prompt,
@@ -74,7 +76,8 @@ module RPEFT
         temperature: temperature,
         top_p: top_p,
         seed: seed,
-        quantization: quantization
+        quantization: quantization,
+        &on_text
       )
     end
 
@@ -88,8 +91,8 @@ module RPEFT
 
     # Continues a chat transcript and returns the assistant's reply. The transcript is
     # rendered with the model's own chat template, which is what a model fine-tuned on
-    # chat-format data expects to see.
-    def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil)
+    # chat-format data expects to see. A block is given the reply as it is written, as by #generate.
+    def chat(messages, max_new_tokens: 64, device: :auto, temperature: nil, top_p: nil, seed: nil, quantization: nil, &on_text)
       Generation.run(
         model: path,
         messages: messages,
@@ -98,7 +101,8 @@ module RPEFT
         temperature: temperature,
         top_p: top_p,
         seed: seed,
-        quantization: quantization
+        quantization: quantization,
+        &on_text
       )
     end
 

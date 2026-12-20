@@ -34,6 +34,27 @@ class TestPythonBackend < Minitest::Test
     end
   end
 
+  # Stands in for the Python side of a generation: it calls back at every step, with text or without, until it is
+  # told to stop, and then returns what it has, as Transformers does.
+  class WritingPackage
+    attr_reader :steps
+
+    def initialize(*pieces)
+      @pieces = pieces
+    end
+
+    def write(_json, on_text = nil)
+      @steps = 0
+      written = @pieces.take_while { |piece|
+        @steps += 1
+        on_text&.call(JSON.generate('text' => piece)) != 'stop'
+      }
+      JSON.generate('completion' => written.join)
+    end
+    alias generate write
+    alias generate_loaded write
+  end
+
   # Stands in for the rpeft_backend package, answering every loaded-model call with the JSON given.
   class FakePackage
     attr_reader :entered
@@ -244,6 +265,32 @@ class TestPythonBackend < Minitest::Test
     assert_equal 'OSError: no file', Thread.new { error.cause.message }.value
   end
 
+  def test_generation_gives_the_block_the_pieces_that_hold_text
+    %i(generate generate_loaded).each do |name|
+      pieces = []
+      result = writing('', 'Ruby', '', ' is').public_send(name, {}) { |text| pieces << text }
+
+      assert_equal 'Ruby is', result['completion']
+      assert_equal ['Ruby', ' is'], pieces
+      assert_equal 'Ruby is', writing('Ruby', ' is').public_send(name, {})['completion']
+    end
+  end
+
+  def test_what_the_block_raises_ends_the_generation_and_is_raised
+    %i(generate generate_loaded).each do |name|
+      [ArgumentError, Interrupt].each do |error|
+        backend = writing('a', 'b', 'c')
+
+        assert_raises(error) do
+          backend.public_send(name, {}) { raise error }
+        end
+        assert_equal 1, backend.package.steps
+      end
+      error = assert_raises(RPEFT::GenerationError) { writing('a', 'b').public_send(name, {}) { break } }
+      assert_match(/cannot pass through Python; raise an exception to end a generation early/, error.message)
+    end
+  end
+
   def test_a_loaded_model_is_used_only_from_the_thread_and_process_python_started_in
     own_by(Thread.new { nil }.tap(&:join), Process.pid)
     backend = LoadedBackend.new({})
@@ -379,6 +426,16 @@ class TestPythonBackend < Minitest::Test
   end
 
   private
+
+  def writing(*pieces)
+    package = WritingPackage.new(*pieces)
+    RPEFT::Backend::Python.new.tap do |backend|
+      backend.define_singleton_method(:import_backend) do
+        package
+      end
+      backend.define_singleton_method(:package) { package }
+    end
+  end
 
   def open_or_error(backend)
     backend.open_model({})

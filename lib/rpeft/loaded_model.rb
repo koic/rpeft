@@ -56,14 +56,14 @@ module RPEFT
       @closed = false
     end
 
-    # Generates a completion for the prompt, as Model#generate does.
-    def generate(prompt, max_new_tokens: 64, temperature: nil, top_p: nil, seed: nil)
-      run(prompt: prompt, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed)
+    # Generates a completion for the prompt, as Model#generate does, giving it to a block piece by piece.
+    def generate(prompt, max_new_tokens: 64, temperature: nil, top_p: nil, seed: nil, &on_text)
+      run(prompt: prompt, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed, &on_text)
     end
 
     # Continues a chat transcript and returns the assistant's reply, as Model#chat does.
-    def chat(messages, max_new_tokens: 64, temperature: nil, top_p: nil, seed: nil)
-      run(messages: messages, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed)
+    def chat(messages, max_new_tokens: 64, temperature: nil, top_p: nil, seed: nil, &on_text)
+      run(messages: messages, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed, &on_text)
     end
 
     # Frees the model; closing it again does nothing. The model is closed even when cleaning up after it fails, which
@@ -100,13 +100,13 @@ module RPEFT
 
     private
 
-    def run(max_new_tokens:, temperature:, top_p:, seed:, prompt: nil, messages: nil)
+    def run(max_new_tokens:, temperature:, top_p:, seed:, prompt: nil, messages: nil, &on_text)
       raise ConfigurationError, 'the model is closed' if closed?
 
       request = Generation.request_for(
         prompt: prompt, messages: messages, max_new_tokens: max_new_tokens, temperature: temperature, top_p: top_p, seed: seed
       )
-      @backend.generate_loaded(request.merge('handle' => @handle))['completion']
+      @backend.generate_loaded(request.merge('handle' => @handle), &on_text)['completion']
     end
   end
 end

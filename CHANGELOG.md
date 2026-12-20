@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `#generate` and `#chat` of a model, an adapter, and a `LoadedModel` accept a block, which is given the text piece by piece as it is written.
+  Ctrl-C then ends a generation at the next token. `rpeft generate` prints its output as it is written
+
 ### Changed
 
 - Transformers 5.6 or later is required, the oldest release PEFT goes on supporting, and `rpeft doctor` reports an older one as outdated.

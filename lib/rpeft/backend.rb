@@ -10,14 +10,15 @@ module RPEFT
   #   train_lora(config)    -> Hash, yielding a progress Hash per logged step when given a block;
   #                            what the block raises ends the run and is raised to the caller
   #   merge_lora(config)    -> Hash
-  #   generate(config)      -> Hash
+  #   generate(config)      -> Hash, yielding the completion piece by piece when given a block;
+  #                            what the block raises ends the generation and is raised to the caller
   #   evaluate(config)      -> Hash, yielding each example's answers as a Hash;
   #                            what the block raises ends the evaluation and is raised to the caller
   #   check_dataset(config) -> Hash
   #   detect_device(config) -> Hash
   #   chat_format(config)   -> Hash
   #   open_model(config)    -> Hash, with the handle generate_loaded and close_model take
-  #   generate_loaded(config) -> Hash
+  #   generate_loaded(config) -> Hash, yielding as generate does
   #   close_model(config)   -> Hash
   #   diagnostics           -> Hash
   #

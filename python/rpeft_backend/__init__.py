@@ -74,12 +74,13 @@ def merge_lora(config_json):
     return _dumps(_merge.merge_lora(json.loads(config_json)))
 
 
-def generate(config_json):
+def generate(config_json, on_text=None):
+    """on_text, if given, is called with a JSON string per step, holding the text written since, and may return "stop"."""
     from . import _generate, _versions
 
     _versions.require_minimums()
 
-    return _dumps(_generate.generate(json.loads(config_json)))
+    return _dumps(_generate.generate(json.loads(config_json), on_text))
 
 
 def open_model(config_json):
@@ -93,12 +94,13 @@ def open_model(config_json):
     return _loaded.returning_errors(open_checked, config_json, _dumps)
 
 
-def generate_loaded(config_json):
+def generate_loaded(config_json, on_text=None):
+    """on_text as for generate."""
     from . import _loaded, _versions
 
     def generate_checked(config):
         _versions.require_minimums()
-        return _loaded.generate_loaded(config)
+        return _loaded.generate_loaded(config, on_text)
 
     return _loaded.returning_errors(generate_checked, config_json, _dumps)
 
