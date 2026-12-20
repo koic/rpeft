@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-21)
+
+Training can now stop where the adapter is at its best and keep it, without a validation dataset of your own, and no longer needs the names of a model's layers
+where PEFT has no defaults for its architecture.
+Existing code trains as in 0.10.0; only the label of the training loss that `rpeft lora train` prints and the class of two errors change.
 
 - `RPEFT::LoRA.train` accepts `early_stopping_patience:`, which stops training after that many epochs without a lower validation loss
   and keeps the adapter of the best epoch instead of the last one
