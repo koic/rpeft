@@ -339,7 +339,7 @@ is refused, since disabling it does not give the base model back.
 | `rank:`                    | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                     |
 | `alpha:`                   | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                     |
 | `dropout:`                 | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                   |
-| `target_modules:`          | `nil`   | Modules to adapt, e.g. `%w(q_proj v_proj)`. `nil` uses PEFT's per-architecture defaults |
+| `target_modules:`          | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults |
 | `epochs:`                  | `3`     | Training epochs                                                                         |
 | `batch_size:`              | `4`     | Per-device batch size                                                                   |
 | `learning_rate:`           | `2e-4`  | Learning rate                                                                           |
@@ -353,6 +353,15 @@ is refused, since disabling it does not give the base model back.
 | `resume:`                  | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
 | `output_dir:`              | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one  |
 | `device:`                  | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                     |
+
+`target_modules:` chooses where in the model LoRA is applied. Modules are the named parts a model is built of, such as `q_proj` and `v_proj`, the query and value projections
+of its attention layers; LoRA adds its trainable weights to the targeted ones and leaves the rest as they are. The name and its values are those of PEFT's `LoraConfig`.
+
+- `nil`, the default, takes the modules PEFT has for the model's architecture, usually the two above. Leave it at that unless one of the cases below applies.
+- `'all-linear'` targets every linear layer but the output layer. Use it for an architecture PEFT has no defaults for, such as Granite or OLMo 2, where `nil` raises,
+  or when the defaults do not learn the task well enough. It trains more parameters, 4.4 million instead of 540 thousand on `Qwen/Qwen2.5-Coder-0.5B`,
+  so a run takes longer and needs more memory, and the adapter is larger.
+- An Array names the modules, such as `%w(q_proj v_proj)`, for a choice of your own.
 
 ### Training in 4-bit
 

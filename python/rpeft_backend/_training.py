@@ -7,6 +7,7 @@ from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
 STOP = "stop"
+ALL_LINEAR = "all-linear"
 HISTORY_KEYS = ("loss", "eval_loss", "learning_rate")
 
 
@@ -173,12 +174,23 @@ def _token_rows(config, tokenizer, model, target_modules):
 
 def _lora_targets(name, target_modules):
     # As PEFT matches a list of target modules: the whole name, or its last dotted parts. None leaves the choice
-    # to PEFT, whose defaults never include the embeddings or the output layer.
+    # to PEFT, whose defaults never include the embeddings or the output layer, and neither does all-linear.
+    if target_modules == ALL_LINEAR:
+        return False
     return any(name == target or name.endswith("." + target) for target in target_modules or [])
 
 
 def _apply_lora(model, lora, token_rows=None):
     from peft import LoraConfig, TaskType, get_peft_model
+    from peft.utils import TRANSFORMERS_MODELS_TO_LORA_TARGET_MODULES_MAPPING
+
+    model_type = getattr(model.config, "model_type", None)
+    if lora.get("target_modules") is None and model_type not in TRANSFORMERS_MODELS_TO_LORA_TARGET_MODULES_MAPPING:
+        raise BackendError(
+            "training",
+            "PEFT has no default target modules for %s models; pass target_modules: 'all-linear' "
+            "(--target-modules all-linear in the CLI) to train every linear layer, or the names of those to train" % model_type,
+        )
 
     lora_config = LoraConfig(
         r=lora.get("r", 8),

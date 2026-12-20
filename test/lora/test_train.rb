@@ -132,6 +132,22 @@ class TestLoRATrain < RPEFTTest
     assert_raises(RPEFT::ConfigurationError) { train(target_modules: 'q_proj') }
   end
 
+  def test_all_linear_reaches_the_backend_as_the_string_peft_takes
+    %w(all-linear All-Linear).each_with_index do |target_modules, index|
+      train(target_modules: target_modules, output_dir: File.join(@workdir, "all-linear-#{index}"))
+
+      assert_equal 'all-linear', @backend.calls.last.last.dig('lora', 'target_modules')
+    end
+  end
+
+  def test_refuses_all_linear_in_an_array_where_peft_would_take_it_for_the_name_of_a_layer
+    [%w(all-linear), %w(q_proj All-Linear)].each do |target_modules|
+      error = assert_raises(RPEFT::ConfigurationError) { train(target_modules: target_modules) }
+      assert_match(/takes 'all-linear' alone, as a String/, error.message)
+    end
+    assert_empty @backend.calls
+  end
+
   def test_rejects_a_non_positive_epochs
     assert_raises(RPEFT::ConfigurationError) { train(epochs: 0) }
   end

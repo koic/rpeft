@@ -200,6 +200,48 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal [IM_END, ENDOFTEXT], JSON.parse(File.read(File.join(model.path, 'generation_config.json')))['eos_token_id']
   end
 
+  def test_lora_train_targets_every_linear_layer_but_the_output_layer
+    RPEFT.check
+    quantizations = PyCall.import_module('importlib.util').find_spec('bitsandbytes') ? [nil, :nf4] : [nil]
+    quantizations.each do |quantization|
+      adapter = RPEFT::LoRA.train(
+        model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, "adapter-#{quantization}"), quantization: quantization,
+        rank: 2, target_modules: 'all-linear', epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+      )
+
+      assert_equal %w(down_proj gate_proj k_proj o_proj q_proj up_proj v_proj), adapter.target_modules.map { |name| name.split('.').last }.uniq.sort
+      assert_equal adapter.target_modules, RPEFT::LoRA::Adapter.load(adapter.path).target_modules
+      assert_instance_of String, adapter.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+      assert_instance_of String, adapter.merge(output_dir: File.join(@workdir, "merged-#{quantization}")).generate('Ruby is', max_new_tokens: 4, device: :cpu)
+    end
+  end
+
+  def test_lora_train_names_all_linear_for_an_architecture_peft_has_no_defaults_for
+    model_path = tiny_olmo2
+    train = lambda do |target_modules|
+      RPEFT::LoRA.train(
+        model: model_path, dataset: @dataset, output_dir: File.join(@workdir, 'olmo2-adapter'),
+        rank: 2, target_modules: target_modules, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+      )
+    end
+
+    error = assert_raises(RPEFT::TrainingError) { train.call(nil) }
+
+    assert_match(/PEFT has no default target modules for olmo2 models; pass target_modules: 'all-linear'/, error.message)
+    assert_instance_of String, train.call('all-linear').generate('Ruby is', max_new_tokens: 4, device: :cpu)
+  end
+
+  def test_lora_train_puts_the_token_rows_beside_all_linear
+    [false, true].each do |tied|
+      adapter = RPEFT::LoRA.train(
+        model: base_style_qwen2(tied: tied), dataset: chat_dataset, output_dir: File.join(@workdir, "adapter-#{tied}"),
+        rank: 2, target_modules: 'all-linear', epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+      )
+
+      assert_equal(tied ? [IM_END] : {'model.embed_tokens' => [IM_END], 'lm_head' => [IM_END]}, trainable_token_indices(adapter.path))
+    end
+  end
+
   def test_lora_train_puts_the_token_row_on_tied_embeddings_unless_lora_holds_them
     model_path = base_style_qwen2(tied: true)
     train = lambda do |name, target_modules|
@@ -1375,6 +1417,21 @@ class TestLoRAIntegration < Minitest::Test
     # The checkpoint holds an output layer of its own, which tie_word_embeddings alone does not replace.
     PyCall.setattr(model.get_output_embeddings, :weight, model.get_input_embeddings.weight) if tied
     model.save_pretrained(path)
+    path
+  end
+
+  # OLMo 2 is an architecture PEFT names no target modules for.
+  def tiny_olmo2
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'olmo2')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.save_pretrained(path)
+    config = transformers.Olmo2Config.new(
+      vocab_size: PyCall.len(tokenizer), hidden_size: 16, intermediate_size: 32, num_hidden_layers: 2, num_attention_heads: 2, num_key_value_heads: 2,
+      bos_token_id: tokenizer.bos_token_id, eos_token_id: tokenizer.eos_token_id, pad_token_id: tokenizer.eos_token_id
+    )
+    transformers.AutoModelForCausalLM.from_config(config).save_pretrained(path)
     path
   end
 

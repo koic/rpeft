@@ -8,6 +8,8 @@
 - `rpeft lora train` accepts `--eval-dataset` and `--early-stopping-patience` and prints the validation loss. `--dry-run` checks the evaluation dataset too
 - `rpeft lora train` labels the training loss it prints as the average over the run, which it always was, rather than the final one
 - A dataset file that cannot be read raises `RPEFT::DatasetError`, and a dataset check whose tokenizer cannot be loaded raises `RPEFT::ModelLoadError`
+- `RPEFT::LoRA.train` accepts `target_modules: 'all-linear'` (`--target-modules all-linear`), which adapts every linear layer but the output layer,
+  so a model whose architecture PEFT has no defaults for can be trained without knowing the names of its layers. Without it, such a model is refused with a message saying so
 - `rpeft lora train` and `rpeft lora merge` show control characters in the name of the output directory instead of sending them to the terminal
 
 ## 0.10.0 (2026-12-20)

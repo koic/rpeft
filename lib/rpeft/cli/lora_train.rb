@@ -44,9 +44,8 @@ module RPEFT
           o.on('--dropout F', Float, 'LoRA dropout (default: 0.05)') do |v|
             options[:dropout] = v
           end
-          o.on('--target-modules LIST', Array,
-               'Comma-separated module names (default: auto-detect)') do |v|
-            options[:target_modules] = v
+          o.on('--target-modules LIST', Array, 'Comma-separated module names, or all-linear for every linear layer (default: auto-detect)') do |v|
+            options[:target_modules] = v.size == 1 ? all_linear(v.first) || v : v
           end
           o.on('--epochs N', Integer, 'Training epochs (default: 3)') do |v|
             options[:epochs] = v
@@ -74,6 +73,10 @@ module RPEFT
             options[:dry_run] = true
           end
         end
+      end
+
+      def all_linear(name)
+        name if name.casecmp(LoRA::ALL_LINEAR)&.zero?
       end
 
       def required_options_for(options)

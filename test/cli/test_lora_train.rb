@@ -81,6 +81,20 @@ class TestCLILoRATrain < RPEFTTest
     assert config['train_on_prompt']
   end
 
+  def test_target_modules_takes_all_linear_alone
+    arguments = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--device', 'cpu']
+
+    status, = run_cli([*arguments, '--target-modules', 'all-linear'])
+
+    assert_equal 0, status
+    assert_equal 'all-linear', @backend.calls.last.last.dig('lora', 'target_modules')
+
+    status, _out, err = run_cli([*arguments, '--target-modules', 'all-linear,q_proj'])
+
+    assert_equal 1, status
+    assert_match(/takes 'all-linear' alone/, err)
+  end
+
   def test_quantization_flag_loads_the_base_model_quantized
     status, = run_cli(['lora', 'train', '--model', 'fake/model', '--dataset', @dataset,
                        '--output', File.join(@workdir, 'adapter'), '--device', 'cpu', '--quantization', 'nf4'])

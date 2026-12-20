@@ -16,6 +16,8 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
+    # PEFT's shorthand for every linear layer but the output layer.
+    ALL_LINEAR = 'all-linear'
     # Kept for code written against 0.6.0, where the types were defined here.
     QUANTIZATIONS = Quantization::TYPES
 
@@ -26,7 +28,7 @@ module RPEFT
           rank: rank,
           alpha: alpha,
           dropout: dropout,
-          target_modules: target_modules,
+          target_modules: all_linear?(target_modules) ? ALL_LINEAR : target_modules,
           epochs: epochs,
           batch_size: batch_size,
           learning_rate: learning_rate,
@@ -126,10 +128,20 @@ module RPEFT
       end
 
       def validate_target_modules(target_modules)
-        return if target_modules.nil?
-        return if target_modules.is_a?(Array) && !target_modules.empty? && target_modules.all?(String)
+        return if target_modules.nil? || target_modules == ALL_LINEAR
 
-        raise ConfigurationError, "target_modules must be nil (auto) or a non-empty Array of Strings, got #{target_modules.inspect}"
+        if !target_modules.is_a?(Array) || target_modules.empty? || !target_modules.all?(String)
+          raise ConfigurationError, "target_modules must be nil (auto), 'all-linear', or a non-empty Array of Strings, got #{target_modules.inspect}"
+        end
+        return if target_modules.none? { |name| all_linear?(name) }
+
+        # PEFT would look for a layer of that name, and train without it as long as another name matches.
+        raise ConfigurationError, "target_modules takes 'all-linear' alone, as a String, not in an Array, got #{target_modules.inspect}"
+      end
+
+      # In any case, as PEFT takes it.
+      def all_linear?(target_modules)
+        target_modules.is_a?(String) && target_modules.casecmp(ALL_LINEAR)&.zero?
       end
 
       # Without an explicit output_dir every run gets a fresh temporary directory, so there would never be a checkpoint of an earlier run to resume from.
