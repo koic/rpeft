@@ -92,6 +92,20 @@ $ bundle exec rpeft doctor
 
 ## Usage
 
+As a first run, teach a small model to answer questions about Ruby with a line of code. Get the sample dataset, 40 questions with their answers:
+
+```console
+$ curl -O https://raw.githubusercontent.com/koic/rpeft/master/examples/ruby_answers.jsonl
+```
+
+Each line is one example, as JSON (see [Dataset](#dataset) for this and the other formats):
+
+```json
+{"text":"User: How do I reverse an array?\nAssistant: [1, 2, 3].reverse\n# => [3, 2, 1]"}
+```
+
+Save this as `train.rb`:
+
 ```ruby
 require 'rpeft'
 
@@ -101,12 +115,34 @@ adapter = RPEFT::LoRA.train(
   rank: 8, # The LoRA rank r
   alpha: 16,
   dropout: 0.05,
-  epochs: 2
+  epochs: 10 # Passes over the dataset
 )
 adapter.save('./ruby-lora')
 
 model = adapter.merge # W = W0 + (alpha / r) B A
 model.save('./ruby-model')
+
+# Not among the 40 questions, and asked in the form the model was trained on.
+prompt = "User: How do I find the minimum value in an array?\nAssistant:"
+puts 'Before:', RPEFT::Model.new(path: 'Qwen/Qwen2.5-Coder-0.5B').generate(prompt)
+puts 'After:', model.generate(prompt)
+```
+
+```console
+$ bundle exec ruby train.rb
+```
+
+The first run downloads the model, about 1 GB. Training itself takes about 10 seconds on an M4 Max. Among the log of the Python libraries, the output is like this:
+
+```text
+Before:
+ To find the minimum value in an array, you can use the following steps:
+
+1. Initialize a variable to store the minimum value, let's call it `min_value`.
+...
+After:
+ [1, 2, 3, 4, 5].min
+# => 1
 ```
 
 With these settings, training updates about 540 thousand of the model's 494 million parameters (0.11%).
@@ -511,7 +547,7 @@ $ rpeft lora train \
     --model Qwen/Qwen2.5-Coder-0.5B \
     --dataset ruby_answers.jsonl \
     --rank 8 \
-    --epochs 2 \
+    --epochs 10 \
     --output ruby-lora
 ```
 
