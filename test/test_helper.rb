@@ -44,10 +44,10 @@ class RPEFTTest < Minitest::Test
     end
   end
 
-  def run_cli(argv)
+  def run_cli(argv, input: StringIO.new)
     out = StringIO.new
     err = StringIO.new
-    status = RPEFT::CLI.run(argv, out: out, err: err)
+    status = RPEFT::CLI.run(argv, out: out, err: err, input: input)
     [status, out.string, err.string]
   end
 end

@@ -198,7 +198,45 @@ class TestStreamingIntegration < Minitest::Test
     end
   end
 
+  def test_the_chat_command_holds_a_conversation_and_ends_at_ctrl_c_in_a_script
+    command = <<~RUBY
+      require 'rpeft/cli'
+      exit RPEFT::CLI.run(['chat', '--model', '#{TINY_QWEN2}', '--device', 'cpu', '--max-new-tokens', '6'])
+    RUBY
+    out, _err, status = Open3.capture3(*ruby_command(command), stdin_data: "What is Ruby?\nWho made it?\n")
+    model = RPEFT::Model.new(path: TINY_QWEN2)
+    first = model.chat(CHAT, max_new_tokens: 6, device: :cpu)
+    second = model.chat([*CHAT, {role: 'assistant', content: first}, {role: 'user', content: 'Who made it?'}], max_new_tokens: 6, device: :cpu)
+
+    assert_predicate status, :success?
+    assert_equal escaped(first) + escaped(second), out
+
+    out, status = Open3.capture2e(*ruby_command(<<~RUBY), stdin_data: "What is Ruby?\n")
+      require 'rpeft/cli'
+      RPEFT.check
+      PyCall.exec(<<~PYTHON)
+        import os, signal, transformers
+        rpeft_test_forward = transformers.Qwen2ForCausalLM.forward
+        def rpeft_test_interrupting(self, *args, **kwargs):
+            os.kill(os.getpid(), signal.SIGINT)
+            return rpeft_test_forward(self, *args, **kwargs)
+        transformers.Qwen2ForCausalLM.forward = rpeft_test_interrupting
+      PYTHON
+      exit RPEFT::CLI.run(['chat', '--model', '#{TINY_QWEN2}', '--device', 'cpu', '--max-new-tokens', '300'])
+    RUBY
+
+    assert_equal 130, status.exitstatus, out
+    assert_includes out, 'Interrupted'
+  end
+
   private
+
+  # As the command prints a text.
+  def escaped(text)
+    out = StringIO.new
+    out.puts text.gsub(/[\x00-\x08\x0B-\x1F\x7F\u0080-\u009F]/) { |char| format('\\x%02X', char.ord) }
+    out.string
+  end
 
   def joined
     pieces = []
@@ -295,8 +333,12 @@ class TestStreamingIntegration < Minitest::Test
   end
 
   def run_ruby(script)
-    path = File.join(@workdir, 'script.rb')
-    File.write(path, "require 'rpeft'\n#{script}")
-    Open3.capture2e(RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__), path)
+    Open3.capture2e(*ruby_command("require 'rpeft'\n#{script}"))
+  end
+
+  def ruby_command(script)
+    path = File.join(@workdir, 'command.rb')
+    File.write(path, script)
+    [RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__), path]
   end
 end

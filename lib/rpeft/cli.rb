@@ -4,7 +4,9 @@ require_relative '../rpeft'
 require_relative 'cli/command'
 require_relative 'cli/lora_train'
 require_relative 'cli/lora_merge'
+require_relative 'cli/generation_options'
 require_relative 'cli/generate'
+require_relative 'cli/chat'
 require_relative 'cli/evaluate'
 require_relative 'cli/doctor'
 require_relative 'cli/export_gguf'
@@ -21,6 +23,7 @@ module RPEFT
         lora train     Fine-tune a base model with LoRA
         lora merge     Merge a LoRA adapter into its base model
         generate       Generate text from a base or fine-tuned model
+        chat           Chat with a base or fine-tuned model
         evaluate       Score a LoRA adapter against its base model on a dataset
         export gguf    Export a model to a GGUF file for llama.cpp and Ollama
         export ollama  Register a model with Ollama, prompted the way it was trained
@@ -48,12 +51,13 @@ module RPEFT
     USAGE
 
     class << self
-      def run(argv, out: $stdout, err: $stderr)
+      def run(argv, out: $stdout, err: $stderr, input: $stdin)
         command, *rest = argv
         case command
         when 'lora' then run_lora(rest, out: out, err: err)
         when 'export' then run_export(rest, out: out, err: err)
         when 'generate' then Generate.run(rest, out: out, err: err)
+        when 'chat' then Chat.run(rest, out: out, err: err, input: input)
         when 'evaluate' then Evaluate.run(rest, out: out, err: err)
         when 'doctor' then Doctor.run(rest, out: out, err: err)
         when 'version', '--version', '-v'

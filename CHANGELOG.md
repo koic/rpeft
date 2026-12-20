@@ -4,6 +4,7 @@
 
 ### Added
 
+- `rpeft chat` holds a conversation with a model or an adapter, loaded once, and prints each reply as it is written
 - `#generate` and `#chat` of a model, an adapter, and a `LoadedModel` accept a block, which is given the text piece by piece as it is written.
   Ctrl-C then ends a generation at the next token. `rpeft generate` prints its output as it is written
 
@@ -11,6 +12,7 @@
 
 - Transformers 5.6 or later is required, the oldest release PEFT goes on supporting, and `rpeft doctor` reports an older one as outdated.
   Upgrade it with `pip install --upgrade transformers`, or stay on 0.11.1, the last release that runs with Transformers 4
+- A `temperature:` that is infinite raises `RPEFT::ConfigurationError` rather than `RPEFT::GenerationError`, and a `seed:` beyond what PyTorch takes raises it before the model is loaded rather than failing after it
 
 ## 0.11.1 (2026-12-21)
 

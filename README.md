@@ -14,7 +14,8 @@ It is an independent project, not affiliated with Hugging Face.
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
-- A model kept loaded for many generations
+- `rpeft chat`, a conversation with a model in the terminal
+- Text streamed to a block as it is written, and a model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
@@ -592,8 +593,8 @@ Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before t
 
 ## CLI
 
-The CLI covers the core of the lifecycle: training, merging, generation from a prompt, evaluation, and export to GGUF and Ollama.
-Checkpoints and chat are available from the Ruby API only.
+The CLI covers the core of the lifecycle: training, merging, generation from a prompt, chat, evaluation, and export to GGUF and Ollama.
+Checkpoints are available from the Ruby API only.
 
 ```console
 $ rpeft lora train \
@@ -659,6 +660,18 @@ $ rpeft generate \
 ```
 
 `--quantization` does not go with `--adapter`, which loads its base model as it was trained.
+
+`rpeft chat` takes the same options and holds a conversation, with the model loaded once and each reply printed as it is written:
+
+```console
+$ rpeft chat --model Qwen/Qwen2.5-0.5B-Instruct
+Type a message. /clear starts over, /exit or Ctrl-D ends.
+> What is Ruby?
+```
+
+Ctrl-C stops a reply and leaves it out of the conversation. `--system` gives a system message, and a reply ends after 512 tokens unless `--max-new-tokens` says otherwise.
+The whole conversation is sent with every message, so start over with `/clear` before it outgrows the model's context. Read from a pipe, each line is a message and only the replies are printed to stdout.
+It suits a model trained on chats; one trained on text or instruction examples answers better to a prompt written like those, given to `rpeft generate`.
 
 `rpeft evaluate` scores an adapter and its base model on an evaluation dataset as `#evaluate` does, by exact match, and prints both scores:
 

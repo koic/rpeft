@@ -6,13 +6,14 @@ module RPEFT
   module CLI
     # @api private
     class Command
-      def self.run(argv, out: $stdout, err: $stderr)
-        new(out: out, err: err).run(argv)
+      def self.run(argv, out: $stdout, err: $stderr, input: $stdin)
+        new(out: out, err: err, input: input).run(argv)
       end
 
-      def initialize(out:, err:)
+      def initialize(out:, err:, input: $stdin)
         @out = out
         @err = err
+        @input = input
       end
 
       def run(argv)
