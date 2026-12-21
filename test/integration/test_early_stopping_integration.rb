@@ -5,6 +5,8 @@ require 'test_helper'
 # Trains a tiny model for real, on CPU, with the validation losses the test gives, so that which epoch is the best is
 # certain; see test_lora_integration.rb for what the environment needs.
 class TestEarlyStoppingIntegration < Minitest::Test
+  include FourBitModel
+
   TINY_QWEN2 = 'trl-internal-testing/tiny-Qwen2ForCausalLM-2.5'
   ENDOFTEXT = 151_643
   CHAT = [
@@ -78,7 +80,7 @@ class TestEarlyStoppingIntegration < Minitest::Test
   def test_the_best_epoch_comes_back_on_a_model_loaded_in_4_bit
     skip('install bitsandbytes to run the quantization tests') unless PyCall.import_module('importlib.util').find_spec('bitsandbytes')
 
-    adapter = train([4.0, 4.5], patience: 1, epochs: 3, model: base_style_qwen2, quantization: :nf4)
+    adapter = train([4.0, 4.5], patience: 1, epochs: 3, model: wide_enough_for_4_bit(base_style_qwen2), quantization: :nf4)
 
     assert_equal ['nf4', 1, 2, true], training(adapter, 'quantization', 'best_epoch', 'completed_epochs', 'stopped_early')
     assert_saved_weights_are_those_of_epoch(1, adapter)

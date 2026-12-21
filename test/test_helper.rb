@@ -12,6 +12,7 @@ require 'tmpdir'
 require 'minitest/autorun'
 
 require_relative 'support/fake_backend'
+require_relative 'support/four_bit_model'
 
 # Base class for unit tests. Injects a FakeBackend so that no test
 # ever loads PyCall or Python.

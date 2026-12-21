@@ -14,6 +14,8 @@ require 'test_helper'
 # architecture is chosen so that target_modules: nil exercises PEFT's
 # per-architecture auto-detection, the same path real users hit.
 class TestLoRAIntegration < Minitest::Test
+  include FourBitModel
+
   TINY_MODEL = 'hf-internal-testing/tiny-random-LlamaForCausalLM'
   TINY_QWEN2 = 'trl-internal-testing/tiny-Qwen2ForCausalLM-2.5'
   IM_END = 151_645
@@ -205,7 +207,8 @@ class TestLoRAIntegration < Minitest::Test
     quantizations = PyCall.import_module('importlib.util').find_spec('bitsandbytes') ? [nil, :nf4] : [nil]
     quantizations.each do |quantization|
       adapter = RPEFT::LoRA.train(
-        model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, "adapter-#{quantization}"), quantization: quantization,
+        model: quantization ? wide_enough_for_4_bit(TINY_MODEL) : TINY_MODEL, dataset: @dataset,
+        output_dir: File.join(@workdir, "adapter-#{quantization}"), quantization: quantization,
         rank: 2, target_modules: 'all-linear', epochs: 1, batch_size: 2, max_length: 64, device: :cpu
       )
 
@@ -905,7 +908,7 @@ class TestLoRAIntegration < Minitest::Test
   def test_lora_train_loads_the_base_model_in_4_bit_and_merges_into_16_bit
     require_bitsandbytes
     adapter = RPEFT::LoRA.train(
-      model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
+      model: wide_enough_for_4_bit(TINY_MODEL), dataset: @dataset, output_dir: File.join(@workdir, 'adapter'),
       rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu, quantization: :nf4
     )
 
@@ -934,7 +937,7 @@ class TestLoRAIntegration < Minitest::Test
 
   def test_model_generates_with_the_model_loaded_in_4_bit
     require_bitsandbytes
-    model = RPEFT::Model.new(path: TINY_MODEL)
+    model = RPEFT::Model.new(path: wide_enough_for_4_bit(TINY_MODEL))
 
     assert_instance_of String, model.generate('Ruby is', max_new_tokens: 4, device: :cpu, quantization: :nf4)
     assert_instance_of String, model.chat([{role: 'user', content: 'hi'}], max_new_tokens: 4, device: :cpu, quantization: :nf4)

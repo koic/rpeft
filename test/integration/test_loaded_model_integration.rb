@@ -6,6 +6,8 @@ require 'rbconfig'
 
 # Keeps tiny models loaded for real, on CPU; see test_lora_integration.rb for what the environment needs.
 class TestLoadedModelIntegration < Minitest::Test
+  include FourBitModel
+
   TINY_QWEN2 = 'trl-internal-testing/tiny-Qwen2ForCausalLM-2.5'
   PROMPT = 'Ruby is'
   CHAT = [{role: 'user', content: 'What is Ruby?'}].freeze
@@ -249,7 +251,7 @@ class TestLoadedModelIntegration < Minitest::Test
   def train(quantization:, output_dir:)
     dataset = [{messages: [{role: 'user', content: 'What is Ruby?'}, {role: 'assistant', content: 'A language.'}]}] * 2
     RPEFT::LoRA.train(
-      model: TINY_QWEN2, dataset: dataset, output_dir: output_dir, rank: 2, epochs: 2, batch_size: 2,
+      model: quantization ? wide_enough_for_4_bit(TINY_QWEN2) : TINY_QWEN2, dataset: dataset, output_dir: output_dir, rank: 2, epochs: 2, batch_size: 2,
       learning_rate: 0.05, max_length: 64, device: :cpu, quantization: quantization
     )
   end

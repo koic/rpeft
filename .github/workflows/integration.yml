@@ -58,6 +58,9 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
           pip install sentencepiece
+      # Runners differ in CPU, and bitsandbytes takes another path for 4-bit layers on one with AVX512-BF16.
+      - name: Report the CPU
+        run: lscpu
       # LD_LIBRARY_PATH is where PyCall looks for the shared libpython that
       # setup-python installs outside the system library paths.
       - name: Report the environment
