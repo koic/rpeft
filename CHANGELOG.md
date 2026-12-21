@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.11.1 (2026-12-21)
+
+With Transformers 4, the oldest RPEFT supports, a model loaded in 4-bit trains with the current PEFT and generates with an adapter on a GPU or MPS.
+Existing code trains and generates as in 0.11.0.
 
 ### Fixed
 
