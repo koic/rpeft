@@ -216,6 +216,66 @@ class TestLoRAIntegration < Minitest::Test
     end
   end
 
+  def test_lora_train_reads_no_cache_while_training
+    # BART's decoder fails with its cache during training in Transformers 4.56, whose Trainer leaves the cache on.
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    path = File.join(@workdir, 'bart')
+    tokenizer = transformers.AutoTokenizer.from_pretrained(TINY_MODEL)
+    tokenizer.save_pretrained(path)
+    config = transformers.BartConfig.new(
+      vocab_size: PyCall.len(tokenizer), d_model: 16, encoder_ffn_dim: 32, decoder_ffn_dim: 32, encoder_layers: 1, decoder_layers: 2,
+      encoder_attention_heads: 2, decoder_attention_heads: 2, is_decoder: true, is_encoder_decoder: false,
+      bos_token_id: tokenizer.bos_token_id, eos_token_id: tokenizer.eos_token_id, pad_token_id: tokenizer.eos_token_id
+    )
+    transformers.BartForCausalLM.new(config).save_pretrained(path)
+
+    adapter = RPEFT::LoRA.train(
+      model: path, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, target_modules: 'all-linear',
+      epochs: 1, batch_size: 4, max_length: 64, device: :cpu
+    )
+
+    assert_path_exists File.join(adapter.path, 'adapter_model.safetensors')
+  end
+
+  def test_an_adapter_leaves_its_base_model_on_the_device_asked_for
+    # Transformers 4 gives a model loaded in 4-bit an hf_device_map naming the CPU, which makes PEFT place it anew,
+    # by default on the GPU or MPS where there is one. The map is given here to any model, so it shows with Transformers 5 too,
+    # and PEFT picking a device by itself shows on a machine with only the CPU.
+    adapter = RPEFT::LoRA.train(
+      model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    PyCall.exec(<<~PYTHON)
+      import peft.peft_model
+      from rpeft_backend import _generate, _models
+      rpeft_test_infer = peft.peft_model.infer_auto_device_map
+      rpeft_test_inferred = []
+      def rpeft_test_record(*args, **kwargs):
+          rpeft_test_inferred.append(True)
+          return rpeft_test_infer(*args, **kwargs)
+      peft.peft_model.infer_auto_device_map = rpeft_test_record
+      rpeft_test_load = _models.load_tokenizer_and_model
+      def rpeft_test_mapped(*args, **kwargs):
+          tokenizer, model = rpeft_test_load(*args, **kwargs)
+          model.hf_device_map = {"": "cpu"}
+          return tokenizer, model
+      _models.load_tokenizer_and_model = rpeft_test_mapped
+      def rpeft_test_devices(model, adapter_path):
+          _tokenizer, loaded = _generate.load({"model": model, "adapter_path": adapter_path}, "cpu", "float32")
+          return sorted({str(parameter.device) for parameter in loaded.parameters()})
+    PYTHON
+    devices = PyCall.eval('rpeft_test_devices').call(TINY_MODEL, adapter.path).to_a
+
+    assert_equal 0, PyCall.eval('len(rpeft_test_inferred)')
+    assert_equal ['cpu'], devices
+    assert_instance_of String, adapter.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+  ensure
+    PyCall.exec(<<~PYTHON)
+      _models.load_tokenizer_and_model = rpeft_test_load
+      peft.peft_model.infer_auto_device_map = rpeft_test_infer
+    PYTHON
+  end
+
   def test_lora_train_names_all_linear_for_an_architecture_peft_has_no_defaults_for
     model_path = tiny_olmo2
     train = lambda do |target_modules|
@@ -933,8 +993,11 @@ class TestLoRAIntegration < Minitest::Test
         end
       }.join
 
-      assert_includes printed, '\x1B[2Jhidden\x07', name
-      refute_match(/[\e\a]/, printed, name)
+      # Transformers 4 reads the tokenizer's chat template without the config, so it has nothing to warn about there.
+      assert_includes printed, '\x1B[2Jhidden\x07', name unless name == :chat_format && transformers.__version__.to_s.to_i < 5
+      # Only the text of the model's files counts: progress bars move the cursor with escape sequences of their own,
+      # and one left over from another test may print within this one.
+      refute_match(/\e\[2Jhidden|hidden\a/, printed, name)
     end
   end
 

@@ -50,7 +50,10 @@ def load(config, device, dtype):
         with stage("model_load"):
             from peft import PeftModel
 
-            model = PeftModel.from_pretrained(model, adapter_path)
+            # PEFT places a model anew when its hf_device_map names the CPU, as Transformers 4 gives a 4-bit one,
+            # and by default it picks the largest device it finds, the GPU over the one asked for. Given the device,
+            # it leaves the model there.
+            model = PeftModel.from_pretrained(model, adapter_path, device_map={"": device})
 
     return tokenizer, model
 

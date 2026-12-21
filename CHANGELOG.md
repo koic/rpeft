@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- With Transformers 4, an adapter on a base model loaded in 4-bit generates on the device asked for; PEFT moved the model to the GPU or MPS where there was one,
+  so that it failed. Training turns the model's cache off, as Transformers 5 does, which BART for causal LM needs with Transformers 4
+
 ## 0.11.0 (2026-12-21)
 
 Training can now stop where the adapter is at its best and keep it, without a validation dataset of your own, and no longer needs the names of a model's layers

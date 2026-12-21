@@ -45,6 +45,9 @@ def train_lora(config, on_progress=None):
                 # Makes the frozen quantized model trainable through LoRA and turns on gradient checkpointing,
                 # which trades recomputation for the activation memory a quantized model is chosen to save.
                 model = prepare_model_for_kbit_training(model)
+            # Training reads no cache. Transformers 5's Trainer turns it off by itself and 4.56's does not, where BART's
+            # decoder fails with it during training.
+            model.config.use_cache = False
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype)
             progress = _progress_callback(on_progress) if on_progress is not None else None

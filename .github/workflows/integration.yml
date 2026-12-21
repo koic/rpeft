@@ -11,6 +11,18 @@ on:
 jobs:
   integration:
     runs-on: ubuntu-latest
+    # The latest packages catch upstream breakage; the oldest ones RPEFT supports catch code that only works with newer releases.
+    strategy:
+      fail-fast: false
+      matrix:
+        packages:
+          - name: latest
+            torch: torch
+            transformers: transformers
+          - name: oldest supported
+            torch: torch==2.6.*
+            transformers: transformers==4.56.*
+    name: integration (${{ matrix.packages.name }})
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
@@ -35,8 +47,8 @@ jobs:
           key: huggingface-${{ runner.os }}
       - name: Install the Python backend dependencies
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers peft datasets accelerate
+          pip install "${{ matrix.packages.torch }}" --index-url https://download.pytorch.org/whl/cpu
+          pip install "${{ matrix.packages.transformers }}" peft datasets accelerate
           # Optional for users, but the quantization tests need it; it loads in 4-bit on CPU too.
           pip install bitsandbytes
       # The GGUF export test runs llama.cpp's converter, which is not published as a package. Its latest
