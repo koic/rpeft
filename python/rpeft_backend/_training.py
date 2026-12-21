@@ -45,13 +45,6 @@ def train_lora(config, on_progress=None):
                 # Makes the frozen quantized model trainable through LoRA and turns on gradient checkpointing,
                 # which trades recomputation for the activation memory a quantized model is chosen to save.
                 model = prepare_model_for_kbit_training(model)
-                # Transformers 4 checkpoints in the reentrant way, which passes no gradient through layers whose inputs need none.
-                # PEFT from 0.22 marks the inputs only when told use_reentrant, so without trainable token rows nothing would train.
-                # Transformers 5 checkpoints the other way, where the mark changes nothing.
-                model.enable_input_require_grads()
-            # Training reads no cache. Transformers 5's Trainer turns it off by itself and 4.56's does not, where BART's
-            # decoder fails with it during training.
-            model.config.use_cache = False
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype)
             progress = _progress_callback(on_progress) if on_progress is not None else None

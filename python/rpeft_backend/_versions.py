@@ -3,9 +3,9 @@ import re
 
 from ._errors import BackendError
 
-# transformers 4.56 is the first release that accepts the dtype argument the backend passes, and it loads
-# checkpoints and .bin model files only with torch 2.6 or later.
-MINIMUMS = {"torch": "2.6", "transformers": "4.56"}
+# transformers 5.6 is the oldest release PEFT goes on supporting, and transformers loads checkpoints and .bin model files
+# only with torch 2.6 or later.
+MINIMUMS = {"torch": "2.6", "transformers": "5.6"}
 
 
 def installed_version(name):

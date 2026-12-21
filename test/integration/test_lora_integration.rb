@@ -220,7 +220,7 @@ class TestLoRAIntegration < Minitest::Test
   end
 
   def test_lora_train_reads_no_cache_while_training
-    # BART's decoder fails with its cache during training in Transformers 4.56, whose Trainer leaves the cache on.
+    # BART's decoder fails with its cache during training, which the Trainer turns off.
     RPEFT.check
     transformers = PyCall.import_module('transformers')
     path = File.join(@workdir, 'bart')
@@ -242,9 +242,8 @@ class TestLoRAIntegration < Minitest::Test
   end
 
   def test_an_adapter_leaves_its_base_model_on_the_device_asked_for
-    # Transformers 4 gives a model loaded in 4-bit an hf_device_map naming the CPU, which makes PEFT place it anew,
-    # by default on the GPU or MPS where there is one. The map is given here to any model, so it shows with Transformers 5 too,
-    # and PEFT picking a device by itself shows on a machine with only the CPU.
+    # A model whose hf_device_map names the CPU makes PEFT place it anew, by default on the GPU or MPS where there is one.
+    # The map is given here, and PEFT picking a device by itself shows on a machine with only the CPU.
     adapter = RPEFT::LoRA.train(
       model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
     )
@@ -996,8 +995,7 @@ class TestLoRAIntegration < Minitest::Test
         end
       }.join
 
-      # Transformers 4 reads the tokenizer's chat template without the config, so it has nothing to warn about there.
-      assert_includes printed, '\x1B[2Jhidden\x07', name unless name == :chat_format && transformers.__version__.to_s.to_i < 5
+      assert_includes printed, '\x1B[2Jhidden\x07', name
       # Only the text of the model's files counts: progress bars move the cursor with escape sequences of their own,
       # and one left over from another test may print within this one.
       refute_match(/\e\[2Jhidden|hidden\a/, printed, name)

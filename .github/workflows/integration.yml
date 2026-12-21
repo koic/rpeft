@@ -21,7 +21,7 @@ jobs:
             transformers: transformers
           - name: oldest supported
             torch: torch==2.6.*
-            transformers: transformers==4.56.*
+            transformers: transformers==5.6.*
     name: integration (${{ matrix.packages.name }})
     steps:
       - uses: actions/checkout@v7

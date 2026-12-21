@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Transformers 5.6 or later is required, the oldest release PEFT goes on supporting, and `rpeft doctor` reports an older one as outdated.
+  Upgrade it with `pip install --upgrade transformers`, or stay on 0.11.1, the last release that runs with Transformers 4
+
 ## 0.11.1 (2026-12-21)
 
 With Transformers 4, the oldest RPEFT supports, a model loaded in 4-bit trains with the current PEFT and generates with an adapter on a GPU or MPS.

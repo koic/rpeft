@@ -21,7 +21,7 @@ class FakeBackend
       'backend_version' => RPEFT::VERSION,
       'libraries' => {
         'torch' => {'installed' => true, 'version' => '2.6.0', 'minimum' => '2.6', 'outdated' => false},
-        'transformers' => {'installed' => true, 'version' => '4.56.0', 'minimum' => '4.56', 'outdated' => false},
+        'transformers' => {'installed' => true, 'version' => '5.6.0', 'minimum' => '5.6', 'outdated' => false},
         'peft' => {'installed' => true, 'version' => '0.12.0'},
         'datasets' => {'installed' => true, 'version' => '2.21.0'},
         'accelerate' => {'installed' => true, 'version' => '0.33.0'}
