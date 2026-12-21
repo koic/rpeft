@@ -4,6 +4,8 @@
 
 - With Transformers 4, an adapter on a base model loaded in 4-bit generates on the device asked for; PEFT moved the model to the GPU or MPS where there was one,
   so that it failed. Training turns the model's cache off, as Transformers 5 does, which BART for causal LM needs with Transformers 4
+- Training on a model loaded in 4-bit works with PEFT 0.22 and Transformers 4; it failed with "element 0 of tensors does not require grad" unless
+  the end-of-turn token's rows were trained
 
 ## 0.11.0 (2026-12-21)
 
