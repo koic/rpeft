@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-22)
+
+A model can now be talked to in the terminal, and its answers read while they are written.
+It needs Transformers 5.6 or later. Existing code generates as in 0.11.1, and `rpeft generate` prints the same text, only sooner;
+only an infinite `temperature:` and a `seed:` out of PyTorch's range raise another error, the seed before the model is loaded.
 
 ### Added
 
