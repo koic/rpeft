@@ -71,6 +71,22 @@ class TestCLILoRATrain < RPEFTTest
     assert_includes out, "Adapter saved to #{@workdir}/a\\x1B[2J\n"
   end
 
+  def test_memory_options_are_passed_on
+    arguments = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--device', 'cpu']
+
+    [[[], [nil, nil]], [%w(--gradient-accumulation-steps 4 --gradient-checkpointing), [4, true]], [%w(--no-gradient-checkpointing), [nil, false]]].each do |options, expected|
+      status, = run_cli([*arguments, *options])
+
+      assert_equal 0, status
+      config = @backend.calls.last.last
+      assert_equal expected, [options.include?('--gradient-accumulation-steps') ? config['gradient_accumulation_steps'] : nil, config['gradient_checkpointing']]
+    end
+    status, _out, err = run_cli([*arguments, '--gradient-accumulation-steps', 'x'])
+
+    assert_equal 2, status
+    assert_includes err, '--gradient-accumulation-steps'
+  end
+
   def test_train_on_prompt_flag_trains_on_the_prompts_too
     status, = run_cli(['lora', 'train', '--model', 'fake/model', '--dataset', @dataset,
                        '--output', File.join(@workdir, 'adapter'), '--device', 'cpu', '--train-on-prompt'])

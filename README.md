@@ -192,7 +192,7 @@ The adapter returned is that of epoch 10, not of the last one. A patience of 2 o
 
 ### Progress
 
-A block given to `RPEFT::LoRA.train` is called as the run goes, with a `RPEFT::LoRA::Progress` for every logged training step (every 5 steps)
+A block given to `RPEFT::LoRA.train` is called as the run goes, with a `RPEFT::LoRA::Progress` for every logged training step (every 5 updates of the weights)
 and for the evaluation at the end of each epoch:
 
 ```ruby
@@ -347,25 +347,27 @@ is refused, since disabling it does not give the base model back.
 
 ### Training options
 
-| Option                     | Default | Meaning                                                                                 |
-| -------------------------- | ------- | --------------------------------------------------------------------------------------- |
-| `rank:`                    | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                     |
-| `alpha:`                   | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                     |
-| `dropout:`                 | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                   |
-| `target_modules:`          | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults |
-| `epochs:`                  | `3`     | Training epochs                                                                         |
-| `batch_size:`              | `4`     | Per-device batch size                                                                   |
-| `learning_rate:`           | `2e-4`  | Learning rate                                                                           |
-| `max_length:`              | `512`   | Max token length per example                                                            |
-| `train_on_prompt:`         | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)     |
-| `quantization:`            | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))      |
-| `eval_dataset:`            | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation        |
-| `eval_split:`              | `nil`   | Hold this share of `dataset:` out for evaluation instead, such as `0.1`                 |
-| `early_stopping_patience:` | `nil`   | Stop after this many epochs without a lower validation loss, and keep the best epoch    |
-| `checkpoints:`             | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends     |
-| `resume:`                  | `false` | Resume from the last checkpoint in `output_dir`, which must be given explicitly         |
-| `output_dir:`              | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one  |
-| `device:`                  | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                     |
+| Option                         | Default | Meaning                                                                                                |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------ |
+| `rank:`                        | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                                    |
+| `alpha:`                       | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                                    |
+| `dropout:`                     | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                                  |
+| `target_modules:`              | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults                |
+| `epochs:`                      | `3`     | Training epochs                                                                                        |
+| `batch_size:`                  | `4`     | Per-device batch size                                                                                  |
+| `gradient_accumulation_steps:` | `1`     | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
+| `gradient_checkpointing:`      | `nil`   | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
+| `learning_rate:`               | `2e-4`  | Learning rate                                                                                          |
+| `max_length:`                  | `512`   | Max token length per example                                                                           |
+| `train_on_prompt:`             | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)                    |
+| `quantization:`                | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))                     |
+| `eval_dataset:`                | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation                       |
+| `eval_split:`                  | `nil`   | Hold this share of `dataset:` out for evaluation instead, such as `0.1`                                |
+| `early_stopping_patience:`     | `nil`   | Stop after this many epochs without a lower validation loss, and keep the best epoch                   |
+| `checkpoints:`                 | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends                    |
+| `resume:`                      | `false` | Resume from the last checkpoint in `output_dir`, given explicitly, with the same options               |
+| `output_dir:`                  | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one                 |
+| `device:`                      | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                                    |
 
 `target_modules:` chooses where in the model LoRA is applied. Modules are the named parts a model is built of, such as `q_proj` and `v_proj`, the query and value projections
 of its attention layers; LoRA adds its trainable weights to the targeted ones and leaves the rest as they are. The name and its values are those of PEFT's `LoraConfig`.
@@ -375,6 +377,43 @@ of its attention layers; LoRA adds its trainable weights to the targeted ones an
   or when the defaults do not learn the task well enough. It trains more parameters, 4.4 million instead of 540 thousand on `Qwen/Qwen2.5-Coder-0.5B`,
   so a run takes longer and needs more memory, and the adapter is larger.
 - An Array names the modules, such as `%w(q_proj v_proj)`, for a choice of your own.
+
+### Training with less memory
+
+Memory runs short first while training, not while generating. Try these in order, each on top of the last:
+
+- `batch_size: 1, gradient_accumulation_steps: 4` trains on one example at a time and updates the weights once every 4, so an update still learns from 4 examples
+- `gradient_checkpointing: true` recomputes, in the backward pass, what the forward pass would otherwise keep, trading time for memory
+- a shorter `max_length:`, since memory grows with the length of the longest example in a batch
+- [`quantization: :nf4`](#training-in-4-bit), which also turns checkpointing on by itself
+
+`gradient_checkpointing:` left at `nil` keeps checkpointing as it is: on for a model loaded in 4-bit, and as the model's config has it otherwise, which is off but for a few models. `false` turns it off in either case.
+
+```ruby
+adapter = RPEFT::LoRA.train(
+  model: 'Qwen/Qwen2.5-Coder-0.5B', dataset: 'train.jsonl', batch_size: 1, gradient_accumulation_steps: 4, gradient_checkpointing: true
+)
+```
+
+The memory training took on top of the model, and the time it took for one epoch of 160 examples, for `Qwen/Qwen2.5-Coder-0.5B`
+with examples of 512 tokens, on an M4 Max, where RPEFT trains in float32:
+
+| `batch_size:` x `gradient_accumulation_steps:` | `gradient_checkpointing:` | Memory  | Time  |
+| ---------------------------------------------- | ------------------------- | ------- | ----- |
+| 4 x 1, the defaults                            | off, the default          | 12.8 GB | 25 s  |
+| 1 x 4                                          | off                       | 3.8 GB  | 25 s  |
+| 4 x 1                                          | `true`                    | 5.2 GB  | 31 s  |
+| 1 x 4                                          | `true`                    | 1.5 GB  | 32 s  |
+
+Checkpointing took about a quarter more time here, for the recomputation, and accumulating next to none, though a GPU that gains from larger batches may slow down.
+Both depend on the model, the example length, and the device, so time some tens of updates of your own before a long run: the first few mostly measure the start.
+
+With either option, the evaluation after each epoch also runs `batch_size:` examples at a time, 8 at most, where it otherwise runs 8. That lowers the memory it takes as well,
+but the validation loss is a mean over batches, so it compares only with one measured at the same `eval_batch_size`, which the adapter's metadata records.
+
+Accumulation runs as Transformers runs it, and an update comes close to that of one larger batch, but not quite: dropout draws other numbers,
+a batch padded on the left trains on the first token of each shorter example, predicted from the padding, and a term a model adds to its loss itself, such as Bamba's z-loss,
+counts once per batch accumulated. A step, as `RPEFT::LoRA::Progress` counts it, is an update, so it takes `batch_size:` x `gradient_accumulation_steps:` examples.
 
 ### Training in 4-bit
 

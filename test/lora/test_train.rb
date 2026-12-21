@@ -586,6 +586,36 @@ class TestLoRATrain < RPEFTTest
     assert_empty @backend.calls
   end
 
+  def test_memory_options_reach_the_backend_and_the_metadata
+    adapter = train(eval_dataset: @dataset, batch_size: 1, gradient_accumulation_steps: 4, gradient_checkpointing: true)
+
+    _name, config = @backend.calls.find { |call| call.first == :train_lora }
+
+    assert_equal [1, 4, true], config.values_at('batch_size', 'gradient_accumulation_steps', 'gradient_checkpointing')
+    assert_equal [4, true, 1], adapter.metadata['training'].values_at('gradient_accumulation_steps', 'gradient_checkpointing', 'eval_batch_size')
+
+    adapter = train(output_dir: File.join(@workdir, 'plain'))
+
+    assert_equal [1, nil], @backend.calls.last.last.values_at('gradient_accumulation_steps', 'gradient_checkpointing')
+    assert_equal [1, false, nil], adapter.metadata['training'].values_at('gradient_accumulation_steps', 'gradient_checkpointing', 'eval_batch_size')
+  end
+
+  def test_refuses_memory_options_it_cannot_take_before_reaching_the_backend
+    [0, -1, 1.5, '2', nil].each do |steps|
+      error = assert_raises(RPEFT::ConfigurationError) { train(gradient_accumulation_steps: steps) }
+      assert_match(/gradient_accumulation_steps must be a positive Integer/, error.message)
+    end
+    ['true', 1, :on].each do |value|
+      error = assert_raises(RPEFT::ConfigurationError) { train(gradient_checkpointing: value) }
+      assert_match(/gradient_checkpointing must be nil, true, or false/, error.message)
+    end
+    error = assert_raises(RPEFT::ConfigurationError) {
+      train(eval_dataset: @dataset, early_stopping_patience: 1, gradient_accumulation_steps: 2, output_dir: File.join(@workdir, 'resumed'), resume: true)
+    }
+    assert_match(/cannot be combined with resume: true/, error.message)
+    assert_empty @backend.calls
+  end
+
   def test_failed_training_removes_its_temporary_adapter_directory
     RPEFT.backend = FakeBackend.new(error: RPEFT::TrainingError.new('boom'))
     before = Dir.glob(File.join(Dir.tmpdir, 'rpeft-adapter-*'))

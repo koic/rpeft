@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _chat, _data, _device, _early_stopping, _models
+from . import _accumulation, _chat, _data, _device, _early_stopping, _models
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -39,14 +39,23 @@ def train_lora(config, on_progress=None):
 
         with stage("training"):
             token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
+            checkpointing = config.get("gradient_checkpointing")
             if quantization:
                 from peft import prepare_model_for_kbit_training
 
                 # Makes the frozen quantized model trainable through LoRA and turns on gradient checkpointing,
                 # which trades recomputation for the activation memory a quantized model is chosen to save.
-                model = prepare_model_for_kbit_training(model)
+                model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=checkpointing is not False)
+            # A model's config may have turned checkpointing on as it loaded, which neither of the above turns off.
+            if checkpointing is False and getattr(model, "is_gradient_checkpointing", False):
+                model.gradient_checkpointing_disable()
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
-            trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype)
+            trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype, quantization)
+            accumulation = config.get("gradient_accumulation_steps", 1)
+            if accumulation > 1 and not _accumulation.passes_num_items(type(model.get_base_model())):
+                # The switch the Trainer documents for a model that ignores num_items_in_batch: the Trainer then divides
+                # by the number of batches itself, and the model's own loss stays as it is.
+                trainer.model_accepts_loss_kwargs = False
             progress = _progress_callback(on_progress) if on_progress is not None else None
             if progress is not None:
                 trainer.add_callback(progress)
@@ -87,6 +96,9 @@ def train_lora(config, on_progress=None):
         result["quantization"] = quantization
         result["eval_examples"] = len(eval_dataset) if eval_dataset is not None else None
         result["completed_epochs"] = completed_epochs
+        result["gradient_accumulation_steps"] = accumulation
+        result["gradient_checkpointing"] = bool(getattr(model.get_base_model(), "is_gradient_checkpointing", False))
+        result["eval_batch_size"] = trainer.args.per_device_eval_batch_size if eval_dataset is not None else None
         result["best_epoch"] = stopping.best_epoch if stopping is not None else None
         # Patience running out at the last epoch cut nothing short.
         result["stopped_early"] = stopping.stopped and steps < trainer.state.max_steps if stopping is not None else None
@@ -216,13 +228,26 @@ def _apply_lora(model, lora, token_rows=None):
     return model, target_modules, model.get_nb_trainable_parameters()
 
 
-def _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype):
+def _saves_memory(config):
+    return config.get("gradient_accumulation_steps", 1) > 1 or config.get("gradient_checkpointing") is True
+
+
+def _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype, quantization=None):
     from transformers import Trainer, TrainingArguments
 
+    batch_size = config.get("batch_size", 4)
+    # A 4-bit model has checkpointing from prepare_model_for_kbit_training, so the Trainer is not to turn it on again.
+    checkpointing = config.get("gradient_checkpointing") is True and not quantization
+    # Transformers' default for evaluation is 8 whatever the training batch is, and the loss it reports is a mean over
+    # batches, so it depends on their size: only runs asking to save memory evaluate at their own batch size.
+    eval_batch_size = min(8, batch_size) if _saves_memory(config) else 8
     args = TrainingArguments(
         output_dir=_trainer_dir(config["output_dir"]),
         num_train_epochs=config.get("epochs", 3),
-        per_device_train_batch_size=config.get("batch_size", 4),
+        per_device_train_batch_size=batch_size,
+        per_device_eval_batch_size=eval_batch_size,
+        gradient_accumulation_steps=config.get("gradient_accumulation_steps", 1),
+        gradient_checkpointing=checkpointing,
         learning_rate=config.get("learning_rate", 2e-4),
         logging_steps=config.get("logging_steps", 5),
         logging_strategy="steps",

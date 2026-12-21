@@ -14,7 +14,7 @@ module RPEFT
   #
   # The `rank:` and `alpha:` options are exactly that r and alpha.
   module LoRA
-    POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size max_length).freeze
+    POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size gradient_accumulation_steps max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
     # PEFT's shorthand for every linear layer but the output layer.
     ALL_LINEAR = 'all-linear'
@@ -23,7 +23,7 @@ module RPEFT
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -31,6 +31,8 @@ module RPEFT
           target_modules: all_linear?(target_modules) ? ALL_LINEAR : target_modules,
           epochs: epochs,
           batch_size: batch_size,
+          gradient_accumulation_steps: gradient_accumulation_steps,
+          gradient_checkpointing: gradient_checkpointing,
           learning_rate: learning_rate,
           max_length: max_length,
           train_on_prompt: train_on_prompt,
@@ -112,6 +114,7 @@ module RPEFT
         validate_dropout(options[:dropout])
         validate_target_modules(options[:target_modules])
         validate_train_on_prompt(options[:train_on_prompt])
+        validate_gradient_checkpointing(options[:gradient_checkpointing])
         Quantization.validate(options[:quantization])
       end
 
@@ -119,6 +122,12 @@ module RPEFT
         return if [true, false].include?(train_on_prompt)
 
         raise ConfigurationError, "train_on_prompt must be true or false, got #{train_on_prompt.inspect}"
+      end
+
+      def validate_gradient_checkpointing(value)
+        return if [nil, true, false].include?(value)
+
+        raise ConfigurationError, "gradient_checkpointing must be nil, true, or false, got #{value.inspect}"
       end
 
       def validate_dropout(dropout)
@@ -200,6 +209,8 @@ module RPEFT
           'max_length' => options[:max_length],
           'epochs' => options[:epochs],
           'batch_size' => options[:batch_size],
+          'gradient_accumulation_steps' => options[:gradient_accumulation_steps],
+          'gradient_checkpointing' => options[:gradient_checkpointing],
           'learning_rate' => options[:learning_rate],
           'train_on_prompt' => options[:train_on_prompt],
           'quantization' => options[:quantization]&.to_s,
@@ -266,6 +277,9 @@ module RPEFT
             'dataset_format' => options[:dataset_format],
             'epochs' => options[:epochs],
             'batch_size' => options[:batch_size],
+            'gradient_accumulation_steps' => options[:gradient_accumulation_steps],
+            'gradient_checkpointing' => result['gradient_checkpointing'],
+            'eval_batch_size' => result['eval_batch_size'],
             'learning_rate' => options[:learning_rate],
             'max_length' => options[:max_length],
             'train_on_prompt' => options[:train_on_prompt],

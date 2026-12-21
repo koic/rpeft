@@ -5,7 +5,7 @@ module RPEFT
     # @api private
     class LoRATrain < Command
       PASSTHROUGH_OPTIONS = %i(
-        rank alpha dropout target_modules epochs batch_size learning_rate max_length train_on_prompt quantization device
+        rank alpha dropout target_modules epochs batch_size gradient_accumulation_steps gradient_checkpointing learning_rate max_length train_on_prompt quantization device
         eval_dataset eval_split early_stopping_patience
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
@@ -52,6 +52,12 @@ module RPEFT
           end
           o.on('--batch-size N', Integer, 'Batch size (default: 4)') do |v|
             options[:batch_size] = v
+          end
+          o.on('--gradient-accumulation-steps N', Integer, 'Batches to accumulate before each update, to save memory (default: 1)') do |v|
+            options[:gradient_accumulation_steps] = v
+          end
+          o.on('--[no-]gradient-checkpointing', 'Recompute activations to save memory (default: as the model is loaded, on for 4-bit)') do |v|
+            options[:gradient_checkpointing] = v
           end
           o.on('--learning-rate F', Float, 'Learning rate (default: 0.0002)') do |v|
             options[:learning_rate] = v

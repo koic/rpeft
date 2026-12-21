@@ -67,6 +67,9 @@ class FakeBackend
         'history' => HISTORY,
         'quantization' => config['quantization'],
         'completed_epochs' => config['epochs'],
+        'gradient_accumulation_steps' => config.fetch('gradient_accumulation_steps', 1),
+        'gradient_checkpointing' => config['gradient_checkpointing'] == true || (config['gradient_checkpointing'].nil? && !config['quantization'].nil?),
+        'eval_batch_size' => eval_batch_size(config),
         'best_epoch' => config['early_stopping_patience'] && 1,
         'stopped_early' => config['early_stopping_patience'] && false,
         'effective_config' => effective_config(config)
@@ -166,6 +169,14 @@ class FakeBackend
   def write(result, &on_text)
     result['completion'].each_char(&on_text) if on_text
     result
+  end
+
+  # As the backend chooses it; see python/rpeft_backend/_training.py.
+  def eval_batch_size(config)
+    return nil unless config['eval_dataset_path'] || config['eval_split']
+    return 8 unless config.fetch('gradient_accumulation_steps', 1) > 1 || config['gradient_checkpointing'] == true
+
+    [8, config['batch_size']].min
   end
 
   def record(name, argument)
