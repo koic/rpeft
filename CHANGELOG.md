@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### Fixed
+
 - With Transformers 4, an adapter on a base model loaded in 4-bit generates on the device asked for; PEFT moved the model to the GPU or MPS where there was one,
   so that it failed. Training turns the model's cache off, as Transformers 5 does, which BART for causal LM needs with Transformers 4
 - Training on a model loaded in 4-bit works with PEFT 0.22 and Transformers 4; it failed with "element 0 of tensors does not require grad" unless
@@ -13,14 +15,22 @@ Training can now stop where the adapter is at its best and keep it, without a va
 where PEFT has no defaults for its architecture.
 Existing code trains as in 0.10.0; only the label of the training loss that `rpeft lora train` prints and the class of two errors change.
 
+### Added
+
 - `RPEFT::LoRA.train` accepts `early_stopping_patience:`, which stops training after that many epochs without a lower validation loss
   and keeps the adapter of the best epoch instead of the last one
 - `RPEFT::LoRA.train` accepts `eval_split:` (`--eval-split`), which holds a share of the dataset out of training and evaluates against it
 - `rpeft lora train` accepts `--eval-dataset` and `--early-stopping-patience` and prints the validation loss. `--dry-run` checks the evaluation dataset too
-- `rpeft lora train` labels the training loss it prints as the average over the run, which it always was, rather than the final one
-- A dataset file that cannot be read raises `RPEFT::DatasetError`, and a dataset check whose tokenizer cannot be loaded raises `RPEFT::ModelLoadError`
 - `RPEFT::LoRA.train` accepts `target_modules: 'all-linear'` (`--target-modules all-linear`), which adapts every linear layer but the output layer,
   so a model whose architecture PEFT has no defaults for can be trained without knowing the names of its layers. Without it, such a model is refused with a message saying so
+
+### Changed
+
+- A dataset file that cannot be read raises `RPEFT::DatasetError`, and a dataset check whose tokenizer cannot be loaded raises `RPEFT::ModelLoadError`
+
+### Fixed
+
+- `rpeft lora train` labels the training loss it prints as the average over the run, which it always was, rather than the final one
 - `rpeft lora train` and `rpeft lora merge` show control characters in the name of the output directory instead of sending them to the terminal
 
 ## 0.10.0 (2026-12-20)
@@ -28,10 +38,15 @@ Existing code trains as in 0.10.0; only the label of the training loss that `rpe
 A model can now answer many questions for the cost of loading it once, and a dataset can be checked before a training run spends its time on it.
 Existing code trains and generates as in 0.9.0.
 
+### Added
+
 - `RPEFT::Model#open` and `RPEFT::LoRA::Adapter#open` load a model once for many generations, where `#generate` and `#chat` load it for every call.
   They yield or return an `RPEFT::LoadedModel` with the same `#generate` and `#chat`, freed at the end of the block or by `#close`
 - `RPEFT::LoRA.check_dataset` (`rpeft lora train --dry-run`) reads a dataset as training would, with the tokenizer alone,
   and lists the records that would stop training and those it would skip, with the lengths of the examples
+
+### Fixed
+
 - A forked child no longer runs the exit handlers of the Python its parent started
 - Ctrl-C no longer leaves behind what a failure would remove: the temporary copy of a dataset, the temporary directory of an adapter being trained,
   and a partial merge or GGUF file, which made RPEFT refuse a retry to the same path
@@ -42,26 +57,42 @@ Whether fine-tuning made a model better at its task can now be measured, by aski
 Existing code trains as in 0.8.0; generation stops earlier only where a model's generation config leaves out the EOS its tokenizer ends text with,
 and warnings that logging captures keep the text Python gives them.
 
-- `#generate` also stops on the tokenizer's EOS, which text and instruction examples end with, where the model's generation config lists another token,
-  so a model fine-tuned on them no longer runs past its answer until `max_new_tokens:`
+### Added
+
 - `RPEFT::LoRA::Adapter#evaluate` answers the examples of an evaluation dataset with the adapter and with its base model, asked as in training,
   and scores both answers against the expected ones, by exact match or by `scorer:`. The result is an `RPEFT::Evaluation` with both scores and every answer
 - `rpeft evaluate` does the same from the command line, printing both scores, and with `--output` writes every answer to a new JSONL file
+
+### Changed
+
 - A Python warning that `logging.captureWarnings` sends to logging reaches the application's filters and handlers with the text Python formats,
   control characters included, as RPEFT now shows them only in the warnings Python prints itself
+
+### Fixed
+
+- `#generate` also stops on the tokenizer's EOS, which text and instruction examples end with, where the model's generation config lists another token,
+  so a model fine-tuned on them no longer runs past its answer until `max_new_tokens:`
 
 ## 0.8.0 (2026-12-16)
 
 A merged model can now be put into Ollama with one command, given a llama.cpp checkout, without writing a Modelfile by hand.
 Existing code trains and generates as in 0.7.0, except for how warnings are displayed and the size limit on an adapter's JSON files.
 
+### Added
+
 - `RPEFT::Model#export_to_ollama` (`rpeft export ollama`) exports a merged model to GGUF and registers it with Ollama,
   with a Modelfile that prompts it the way it was trained: text passed through, an instruction put under the headings it was trained with,
   or a chat shaped by the chat template and stopped where a turn ends. A model Ollama already has under the name is replaced only with `replace: true` (`--replace`).
   `rpeft doctor` reports the `ollama` it finds
 - A merged model records the format of the dataset its adapter was trained on (`dataset_format` in `rpeft_metadata.json`)
+
+### Changed
+
 - `RPEFT::LoRA::Adapter.load` refuses a `rpeft_metadata.json` or `adapter_config.json` larger than 256 MB with `RPEFT::ModelLoadError`
   instead of reading it into memory
+
+### Fixed
+
 - Log messages of Transformers and PEFT, and Python warnings, show control characters, such as `\x1B`, as the CLI does, instead of printing them.
   They quote values of the model's files, which garbled the terminal. The colors and bold text of Transformers stay
 
@@ -70,8 +101,13 @@ Existing code trains and generates as in 0.7.0, except for how warnings are disp
 A model trained in 4-bit can now be compared with its base model, and run once merged, on the GPU it was trained on.
 Code that passes no `quantization:` behaves as in 0.6.0, except that a malformed adapter directory no longer fails with a `TypeError`.
 
+### Added
+
 - `RPEFT::Model#generate` and `#chat` take `quantization: :nf4` (`--quantization nf4` in `rpeft generate`) to load the model in 4-bit,
   so a base model to compare against or a merged model runs where only its 4-bit form fits. An adapter still loads its base model as recorded
+
+### Fixed
+
 - An adapter directory whose `rpeft_metadata.json` or `adapter_config.json` is not of the shape RPEFT reads now raises `RPEFT::ModelLoadError`,
   or has those settings read as absent, instead of a `TypeError`. So does an unknown quantization recorded in the adapter metadata
 
@@ -79,6 +115,8 @@ Code that passes no `quantization:` behaves as in 0.6.0, except that a malformed
 
 A model too large to fine-tune within a GPU's memory may now fit, such as a 7B model on a 16 GB GPU.
 Code that passes no `quantization:` trains and generates as in 0.5.1.
+
+### Added
 
 - Training on a base model loaded in 4-bit NF4, as QLoRA does, with `quantization: :nf4` (`--quantization nf4` in the CLI),
   so a larger model fits in less memory. It needs the `bitsandbytes` package, which `rpeft doctor` now reports as optional.
@@ -88,6 +126,8 @@ Code that passes no `quantization:` trains and generates as in 0.5.1.
 
 Two more kinds of tokenizer now give a model that ends its replies: one without a chat template, and one set to append EOS.
 Training with a tokenizer that has a chat template and appends no EOS, as in the README's example, gives the same adapter weights as in 0.5.0.
+
+### Fixed
 
 - Chat transcripts for a tokenizer without a chat template close each assistant reply with the tokenizer's EOS, when it has one,
   so a model fine-tuned on them can learn to end its replies instead of generating until `max_new_tokens:`.
@@ -101,25 +141,37 @@ A base model fine-tuned on a chat dataset now ends its replies instead of runnin
 Training on text or instruction data, or on a model that already stops at the end of a chat turn, such as an instruction-tuned one,
 gives the same adapter weights as in 0.4.0.
 
+### Added
+
+- The adapter metadata records the format of the training dataset (`training.dataset_format`)
+
+### Changed
+
 - A base model trained on a chat dataset now learns to end its replies. When the chat template ends a turn with a token the model does not stop on,
   such as `<|im_end|>` for `Qwen/Qwen2.5-Coder-0.5B`, the adapter also trains that token's embedding (PEFT's `trainable_token_indices`),
   `#chat` stops on it, and merging adds it to the end-of-sequence tokens in `generation_config.json`. Before, such a model ran on past its answer until `max_new_tokens`
-- The adapter metadata records the format of the training dataset (`training.dataset_format`)
 
 ## 0.4.0 (2026-11-21)
 
 A training run can now be followed from Ruby while it goes and compared with others afterwards. Code that passes no block behaves as in 0.3.0,
 except that Ctrl-C now stops a run at the next logged step instead of after the last one.
 
+### Added
+
 - A block given to `RPEFT::LoRA.train` receives the progress of the run (`RPEFT::LoRA::Progress`) at every logged step and evaluation.
   An exception raised in the block ends the run
 - The logged steps are recorded in the adapter metadata (`training.history`), with or without a block
+
+### Changed
+
 - Ctrl-C now ends a training run at the next logged step instead of after the last one
 
 ## 0.3.0 (2026-11-15)
 
 A fine-tuned model can now leave RPEFT: exported to GGUF, it runs in Ollama, llama.cpp, and other local runtimes, with no Python where it is used.
 Existing code behaves as it did in 0.2.0.
+
+### Added
 
 - GGUF export of a merged model (`RPEFT::Model#export_gguf`, `rpeft export gguf`) through llama.cpp's own tools,
   with Q8_0 by default and the K-quant types through `llama-quantize`. `chat_template: false` (`--no-chat-template`) leaves out
@@ -128,6 +180,8 @@ Existing code behaves as it did in 0.2.0.
 ## 0.2.0 (2026-11-10)
 
 Upgrading changes what instruction and chat datasets train on, so the same data and options give a different adapter than in 0.1.0 (see the first entry).
+
+### Changed
 
 - Instruction and chat datasets now train on the answers alone: the prompt is read as context but no longer counts toward the loss.
   `train_on_prompt: true` (`--train-on-prompt` in the CLI) restores training on every token. Text datasets are unchanged
@@ -138,6 +192,8 @@ Upgrading changes what instruction and chat datasets train on, so the same data 
 
 The first release. It brings LoRA fine-tuning of large language models to Ruby, from training an adapter
 to merging it into a standalone model and generating text, on Apple Silicon, CUDA, or CPU.
+
+### Added
 
 - LoRA fine-tuning from Ruby (`RPEFT::LoRA.train`) through PyCall, PyTorch, Hugging Face Transformers, and PEFT
 - `RPEFT::LoRA::Adapter` and `RPEFT::Model` objects modeling the train, adapter, and merge lifecycle
