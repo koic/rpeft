@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-23)
+
+A model or an example length that ran out of memory while training may now fit, at the cost of some time.
+Existing code trains as in 0.12.0. Merging into a base model that cannot be loaded without running its own code is now an error.
 
 ### Added
 
