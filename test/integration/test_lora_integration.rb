@@ -61,6 +61,10 @@ class TestLoRAIntegration < Minitest::Test
     assert_path_exists File.join(adapter.path, 'adapter_model.safetensors')
     assert_path_exists File.join(adapter.path, 'rpeft_metadata.json')
     refute File.exist?(File.join(adapter.path, 'tokenizer_config.json'))
+    # RPEFT's model card, in place of the template PEFT writes as it saves the adapter.
+    card = File.read(File.join(adapter.path, 'README.md'))
+    assert_includes card, "base_model_relation: \"adapter\"\n"
+    refute_includes card, 'More Information Needed'
     assert_kind_of Numeric, adapter.metadata.dig('training', 'train_loss')
     assert_equal 'cpu', adapter.metadata.dig('training', 'device')
     refute_empty adapter.target_modules

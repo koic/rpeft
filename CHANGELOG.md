@@ -4,6 +4,8 @@
 
 ### Added
 
+- `RPEFT::LoRA.train` writes a model card (`README.md`) into the adapter in place of PEFT's template, with the settings it was trained with
+  and how to load it, and without the dataset's file name, the device, or the losses
 - `adapter.merge` writes a model card (`README.md`) that links the merged model to its base model on the Hugging Face Hub.
   `license:` (`--license` in the CLI) names its license
 - Uploading an adapter or a merged model to the Hugging Face Hub (`push_to_hub`, `rpeft push`), privately unless `private: false` (`--public`) is given

@@ -81,6 +81,61 @@ class TestLoRATrain < RPEFTTest
     assert_equal 'cpu', metadata.dig('training', 'device')
   end
 
+  def test_writes_a_model_card_that_says_how_the_adapter_was_trained
+    adapter = train(epochs: 2, batch_size: 1, gradient_accumulation_steps: 4)
+    card = File.read(File.join(adapter.path, 'README.md'))
+    front_matter = card[/\A---\n(.*?)\n---\n/m, 1].lines(chomp: true).to_h { |line| line.split(': ', 2) }
+
+    assert_equal(
+      {'base_model' => '"fake/model"', 'base_model_relation' => '"adapter"', 'library_name' => '"peft"',
+       'pipeline_tag' => '"text-generation"', 'tags' => '["lora","rpeft"]'},
+      front_matter
+    )
+    assert_includes card, "A LoRA adapter for [fake/model](https://huggingface.co/fake/model), trained with [RPEFT](https://github.com/koic/rpeft) #{RPEFT::VERSION}."
+    assert_includes card, "| Method | LoRA |\n| Rank | 8 |\n| Alpha | 16 |\n| Dropout | 0.05 |\n| Target modules | `q_proj`, `v_proj` |\n| Epochs | 2 |"
+    assert_includes card, "| Batch size | 1 |\n| Gradient accumulation steps | 4 |\n"
+    assert_includes card, "| Dataset format | text |\n| Trained on the prompt | no |"
+    assert_includes card, "# LoRA adapter for fake/model\n"
+    assert_includes card, "adapter = RPEFT::LoRA::Adapter.load('.')\nadapter.generate('Hello')"
+    assert_includes card, %(model = AutoPeftModelForCausalLM.from_pretrained(".")\n```)
+    # What the card leaves to the metadata: the data, the machine, and the losses.
+    %w(train.jsonl cpu 2.5).each { |value| refute_includes card, value }
+  end
+
+  def test_names_4_bit_training_and_chat_in_the_model_card
+    File.write(@dataset, %({"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}\n))
+
+    card = File.read(File.join(train(quantization: :nf4).path, 'README.md'))
+
+    assert_includes card, '| Method | QLoRA, the base model loaded in nf4 |'
+    assert_includes card, "adapter.chat([{role: 'user', content: 'Hello'}])"
+    # PEFT reads no rpeft_metadata.json, so the example loads the base model in 4-bit itself.
+    assert_includes card, <<~PYTHON
+      quantization_config = BitsAndBytesConfig(
+          load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True
+      )
+      model = AutoPeftModelForCausalLM.from_pretrained(".", quantization_config=quantization_config)
+    PYTHON
+  end
+
+  def test_keeps_the_directory_name_out_of_the_model_card
+    # Neither where the adapter ends up nor safe to put into the card's code.
+    adapter = train(output_dir: File.join(@workdir, %(alice's "adapter")))
+
+    refute_includes File.read(File.join(adapter.path, 'README.md')), 'alice'
+  end
+
+  def test_leaves_a_local_base_model_out_of_the_model_card
+    base = File.join(@workdir, 'base-model')
+    FileUtils.mkdir_p(base)
+
+    card = File.read(File.join(train(model: base).path, 'README.md'))
+
+    refute_match(/^base_model/, card)
+    assert_includes card, 'A LoRA adapter for its base model, trained with'
+    refute_includes card, @workdir
+  end
+
   def test_records_the_dataset_file_name_rather_than_its_path
     adapter = train
 

@@ -8,7 +8,6 @@ module RPEFT
   # or a Hugging Face Hub model id.
   class Model
     METADATA_FILE = 'rpeft_metadata.json'
-    MODEL_CARD_FILE = 'README.md'
     # Not config.json: it is a common name outside model directories, and a mistyped save destination
     # holding one would otherwise be deleted.
     REPLACE_MARKERS = [METADATA_FILE].freeze
@@ -37,7 +36,7 @@ module RPEFT
     # and would publish a path of this machine. The license is the base model's to state, so it is written
     # only when the caller gives one.
     def self.write_model_card(dir, base_model:, license: nil)
-      hub_base_model = base_model if Arguments.hub_id?(base_model)
+      hub_base_model = ModelCard.hub_base_model(base_model)
       front_matter = {
         'base_model' => hub_base_model,
         'base_model_relation' => hub_base_model && 'finetune',
@@ -45,22 +44,14 @@ module RPEFT
         'pipeline_tag' => 'text-generation',
         'license' => license,
         'tags' => %w(lora rpeft)
-      }.compact
+      }
       origin = hub_base_model ? "[#{hub_base_model}](https://huggingface.co/#{hub_base_model})" : 'its base model'
-      card = <<~MARKDOWN
-        ---
-        #{front_matter.map { |key, value| "#{key}: #{JSON.generate(value)}" }.join("\n")}
-        ---
-
+      body = <<~MARKDOWN
         # #{File.basename(dir)}
 
         This model is #{origin} with a LoRA adapter merged into it by [RPEFT](https://github.com/koic/rpeft).
       MARKDOWN
-      path = File.join(dir, MODEL_CARD_FILE)
-      # A model merged here before may have left anything under this name. Writing through a link, or into a file
-      # that is a hard link, would put the card over another file as well, so the name itself is replaced.
-      File.delete(path) if File.symlink?(path) || File.file?(path)
-      File.write(path, card)
+      ModelCard.write(dir, front_matter: front_matter, body: body)
     end
 
     def initialize(path:, base_model: nil)

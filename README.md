@@ -599,8 +599,10 @@ Its files are removed once Ollama has its own copy; `output_dir:` keeps the GGUF
 
 ### Sharing on the Hugging Face Hub
 
-`adapter.merge` writes a model card (`README.md`) into the merged model, with the metadata the Hub uses to link a model to its base model.
-An adapter already carries the one PEFT writes. A merged model is under its base model's license, which RPEFT cannot know, so name it yourself:
+Training writes a model card (`README.md`) into the adapter, in place of the template PEFT writes: the metadata the Hub uses to link it to its base model,
+the settings it was trained with, and how to load it. The dataset's file name, the device, and the losses stay in `rpeft_metadata.json`.
+`adapter.merge` writes one into the merged model as well. Either is under its base model's license, and the dataset's terms may bind it too, which RPEFT cannot know.
+Add `license:` to the adapter's card yourself before making it public; for a merged model, name it when merging:
 
 ```ruby
 model = adapter.merge(output_dir: './ruby-model', license: 'apache-2.0')

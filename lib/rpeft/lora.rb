@@ -247,6 +247,8 @@ module RPEFT
           result: result
         )
         File.write(File.join(adapter_dir, Adapter::METADATA_FILE), "#{JSON.pretty_generate(metadata)}\n")
+        # In place of the template PEFT wrote moments before; the directory is this run's own.
+        AdapterCard.write(adapter_dir, metadata)
 
         Adapter.new(
           path: adapter_dir,
