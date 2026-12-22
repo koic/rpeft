@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Training with Transformers 5.23 or later uses its new name for gradient checkpointing, activation checkpointing, rather than the old one, which
+  Transformers warns of and will remove. PEFT 0.22 does so too; an older one may still cause the warning. The option is still `gradient_checkpointing:`
+
 ## 0.13.0 (2026-12-23)
 
 A model or an example length that ran out of memory while training may now fit, at the cost of some time.

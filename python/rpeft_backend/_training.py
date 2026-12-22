@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _accumulation, _chat, _data, _device, _early_stopping, _models
+from . import _accumulation, _chat, _checkpointing, _data, _device, _early_stopping, _models
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -47,8 +47,8 @@ def train_lora(config, on_progress=None):
                 # which trades recomputation for the activation memory a quantized model is chosen to save.
                 model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=checkpointing is not False)
             # A model's config may have turned checkpointing on as it loaded, which neither of the above turns off.
-            if checkpointing is False and getattr(model, "is_gradient_checkpointing", False):
-                model.gradient_checkpointing_disable()
+            if checkpointing is False and _checkpointing.enabled(model):
+                _checkpointing.disable(model)
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype, quantization)
             accumulation = config.get("gradient_accumulation_steps", 1)
@@ -97,7 +97,7 @@ def train_lora(config, on_progress=None):
         result["eval_examples"] = len(eval_dataset) if eval_dataset is not None else None
         result["completed_epochs"] = completed_epochs
         result["gradient_accumulation_steps"] = accumulation
-        result["gradient_checkpointing"] = bool(getattr(model.get_base_model(), "is_gradient_checkpointing", False))
+        result["gradient_checkpointing"] = _checkpointing.enabled(model.get_base_model())
         result["eval_batch_size"] = trainer.args.per_device_eval_batch_size if eval_dataset is not None else None
         result["best_epoch"] = stopping.best_epoch if stopping is not None else None
         # Patience running out at the last epoch cut nothing short.
@@ -247,7 +247,6 @@ def _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtyp
         per_device_train_batch_size=batch_size,
         per_device_eval_batch_size=eval_batch_size,
         gradient_accumulation_steps=config.get("gradient_accumulation_steps", 1),
-        gradient_checkpointing=checkpointing,
         learning_rate=config.get("learning_rate", 2e-4),
         logging_steps=config.get("logging_steps", 5),
         logging_strategy="steps",
@@ -260,6 +259,7 @@ def _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtyp
         dataloader_pin_memory=(device == "cuda"),
         use_cpu=(device == "cpu"),
         optim="adamw_torch",
+        **_checkpointing.training_arguments(checkpointing),
     )
     return Trainer(
         model=model,

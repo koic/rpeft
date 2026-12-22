@@ -161,6 +161,22 @@ class TestLessMemoryIntegration < Minitest::Test
     assert_operator PyCall.eval('rpeft_test_weight_difference').call(whole.path, resumed.path), :<, 1e-4
   end
 
+  # Transformers 5.23 renamed gradient checkpointing, and warns of the names it had, which go in version 6.
+  def test_no_name_transformers_is_about_to_remove_is_used
+    model = tiny('llama', checkpointing: true)
+    PyCall.exec(<<~PYTHON)
+      import warnings
+      rpeft_test_filters = warnings.filters[:]
+      warnings.filterwarnings("error", message=".*gradient_checkpointing", category=FutureWarning)
+    PYTHON
+
+    states = [nil, true, false].map { |value| training(train(model: model, gradient_checkpointing: value), 'gradient_checkpointing') }
+
+    assert_equal [true, true, false], states
+  ensure
+    PyCall.exec('warnings.filters[:] = rpeft_test_filters')
+  end
+
   def test_a_model_that_cannot_checkpoint_fails_the_run
     PyCall.exec('rpeft_test_unsupported = transformers.LlamaForCausalLM.supports_gradient_checkpointing; transformers.LlamaForCausalLM.supports_gradient_checkpointing = False')
     error = assert_raises(RPEFT::TrainingError) { train(gradient_checkpointing: true, output: 'unsupported') }
