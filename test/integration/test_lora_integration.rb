@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'open3'
+require 'rbconfig'
 
 # Runs a real LoRA fine-tune with a tiny model on CPU. Requires
 # a Python environment with torch/transformers/peft/datasets/accelerate
@@ -1456,6 +1458,34 @@ class TestLoRAIntegration < Minitest::Test
     )
 
     assert_equal before, Dir.glob(File.join(cache, '**', '*.arrow'))
+  end
+
+  # Left to itself, Transformers asks on stdin whether to run the code of such a model, and takes the answer it finds there.
+  def test_merging_never_runs_the_code_of_a_base_model
+    adapter = RPEFT::LoRA.train(
+      model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+    base = File.join(@workdir, 'custom')
+    mark = File.join(@workdir, 'ran')
+    FileUtils.mkdir_p(base)
+    classes = {'AutoConfig' => 'custom.CustomConfig', 'AutoModelForCausalLM' => 'custom.CustomModel'}
+    File.write(File.join(base, 'config.json'), JSON.generate('model_type' => 'rpeft_custom', 'auto_map' => classes))
+    File.write(File.join(base, 'custom.py'), "open(#{mark.to_json}, 'w').close()\n")
+    script = <<~RUBY
+      require 'rpeft'
+      begin
+        RPEFT::LoRA::Adapter.load(ARGV[0], base_model: ARGV[1]).merge(output_dir: ARGV[2])
+      rescue RPEFT::MergeError => e
+        puts "refused: \#{e.message}"
+      end
+    RUBY
+    out, = Open3.capture2e(
+      RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__), '-e', script, adapter.path, base, File.join(@workdir, 'merged'),
+      stdin_data: "y\ny\ny\n"
+    )
+
+    assert_match(/refused: .*trust_remote_code/m, out)
+    refute_path_exists mark
   end
 
   private

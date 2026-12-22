@@ -7,6 +7,10 @@
 - `RPEFT::LoRA.train` accepts `gradient_accumulation_steps:` and `gradient_checkpointing:` (`--gradient-accumulation-steps` and `--[no-]gradient-checkpointing`),
   which train with less memory. With either, the evaluation after each epoch runs `batch_size:` examples at a time, 8 at most, and the metadata records it as `eval_batch_size`
 
+### Fixed
+
+- Merging no longer asks whether to run the code of a base model that cannot be loaded without it; such a model is refused, as it is everywhere else
+
 ## 0.12.0 (2026-12-22)
 
 A model can now be talked to in the terminal, and its answers read while they are written.

@@ -21,7 +21,8 @@ def merge_lora(config):
         try:
             # Merging is elementwise weight math; CPU is
             # the memory-safest place for it and speed is irrelevant.
-            base = AutoModelForCausalLM.from_pretrained(base_model, dtype="auto")
+            # Said outright: left out, Transformers asks on stdin whether to run code a base model brings.
+            base = AutoModelForCausalLM.from_pretrained(base_model, dtype="auto", trust_remote_code=False)
             model = PeftModel.from_pretrained(base, adapter_path)
             # From the base model, the same tokenizer generation with the adapter uses. The adapter
             # directory may carry a tokenizer and chat template of its own, which would otherwise
