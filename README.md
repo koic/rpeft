@@ -18,7 +18,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Text streamed to a block as it is written, and a model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
-- Uploading an adapter or a merged model to the Hugging Face Hub, privately by default
+- Uploading an adapter or a merged model to the Hugging Face Hub, privately by default, and loading an adapter by its id
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
 - Per-epoch checkpoints, and resuming
 - Training progress through a block, and its history in the adapter metadata
@@ -628,6 +628,19 @@ Everything else in the directory is uploaded, so keep nothing there that is not 
 These checks run before the upload starts, so push only a directory that no one else can write to meanwhile.
 `rpeft_metadata.json` goes too, with the dataset's file name, the training options, and the time and device of the run.
 What a model learned from its dataset goes with it as well, so check the dataset and the base model's license before making a repository public.
+
+An adapter on the Hub loads by its id, as a model does, in the CLI as well (`--adapter your-name/ruby-lora`):
+
+```ruby
+adapter = RPEFT::LoRA::Adapter.load('your-name/ruby-lora')
+adapter = RPEFT::LoRA::Adapter.load('someone/ruby-lora', revision: '3f2a9c1') # a branch, a tag, or a commit
+```
+
+RPEFT takes three files from the repository, the config, the weights as safetensors, and `rpeft_metadata.json`, and none of its code.
+They go into a temporary directory that is removed when the program ends; `adapter.save` keeps them.
+The adapter also names its base model, which is downloaded from the Hub when first used, gigabytes for a large one, and trusted like a model you name yourself.
+So load adapters from people you trust, pin a commit with `revision:` so that what you tried stays what you run,
+and see `adapter.base_model` before using it, or choose the base model with `base_model:`. An adapter whose base model is a path is refused without it.
 
 ### Environment check
 

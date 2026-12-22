@@ -20,16 +20,29 @@ module RPEFT
       attr_reader :path, :base_model, :rank, :alpha, :dropout, :target_modules, :metadata
 
       class << self
-        def load(path, base_model: nil)
-          dir = File.expand_path(Arguments.path(path, 'path'))
+        # path is an adapter directory, or the Hugging Face Hub id of one, "user/name", of which revision: picks a branch,
+        # a tag, or a commit. A directory of that name wins; see HubAdapter for what is taken from the Hub and refused.
+        def load(path, base_model: nil, revision: nil)
+          path = Arguments.path(path, 'path')
           base_model = Arguments.model(base_model, 'base_model') if base_model
+          unless revision.nil? || (revision.is_a?(String) && !revision.empty?)
+            raise ConfigurationError, "revision must be a non-empty String, got #{revision.inspect}"
+          end
+          return HubAdapter.load(path, base_model: base_model, revision: revision) if HubAdapter.id?(path)
+          raise ConfigurationError, "revision is for an adapter on the Hugging Face Hub, and #{path} is a local path" if revision
+
+          load_directory(File.expand_path(path), base_model)
+        end
+
+        # @api private
+        def load_directory(dir, base_model, **options)
           metadata_file = File.join(dir, METADATA_FILE)
           peft_file = File.join(dir, PEFT_CONFIG_FILE)
 
           if File.file?(metadata_file)
-            from_metadata(dir, parse_json_object(metadata_file), base_model)
+            from_metadata(dir, parse_json_object(metadata_file), base_model, **options)
           elsif File.file?(peft_file)
-            from_peft_config(dir, parse_json_object(peft_file), base_model)
+            from_peft_config(dir, parse_json_object(peft_file), base_model, **options)
           else
             raise ModelLoadError, "#{dir} is not a LoRA adapter directory (no #{METADATA_FILE} or #{PEFT_CONFIG_FILE} found)"
           end
@@ -49,7 +62,7 @@ module RPEFT
 
         private
 
-        def from_metadata(dir, metadata, base_model)
+        def from_metadata(dir, metadata, base_model, **options)
           lora = metadata['lora'].is_a?(Hash) ? metadata['lora'] : {}
           new(
             path: dir,
@@ -58,13 +71,14 @@ module RPEFT
             alpha: lora['alpha'],
             dropout: lora['dropout'],
             target_modules: lora['target_modules'],
-            metadata: metadata
+            metadata: metadata,
+            **options
           )
         end
 
         # Fallback for adapter directories produced by plain PEFT,
         # which have no rpeft_metadata.json.
-        def from_peft_config(dir, config, base_model)
+        def from_peft_config(dir, config, base_model, **options)
           new(
             path: dir,
             base_model: base_model || config['base_model_name_or_path'],
@@ -72,7 +86,8 @@ module RPEFT
             alpha: config['lora_alpha'],
             dropout: config['lora_dropout'],
             target_modules: config['target_modules'],
-            metadata: {}
+            metadata: {},
+            **options
           )
         end
 
@@ -88,8 +103,9 @@ module RPEFT
         end
       end
 
-      def initialize(path:, base_model:, rank: nil, alpha: nil, dropout: nil, target_modules: nil, metadata: {})
+      def initialize(path:, base_model:, rank: nil, alpha: nil, dropout: nil, target_modules: nil, metadata: {}, base_from_hub: false)
         @path = File.expand_path(path)
+        @base_from_hub = base_from_hub
         @base_model = base_model
         @rank = rank
         @alpha = alpha
@@ -116,6 +132,8 @@ module RPEFT
           raise MergeError, 'base model is unknown; pass base_model: to Adapter.load ' \
                             '(or --model to the CLI)'
         end
+
+        refuse_local_base_from_hub
         unless license.nil? || (license.is_a?(String) && license.match?(/\A[\w.+-]+\z/))
           raise ConfigurationError, "license must be a license identifier such as \"apache-2.0\", got #{license.inspect}"
         end
@@ -237,6 +255,14 @@ module RPEFT
         )
       end
 
+      # @api private
+      #
+      # Raises unless the quantization the metadata records is one RPEFT knows.
+      def check_quantization
+        quantization
+        nil
+      end
+
       private
 
       # A base model trained in 4-bit is loaded the same way to generate with its adapter: in 16-bit, a model
@@ -261,9 +287,18 @@ module RPEFT
 
       # An adapter is a delta against specific base weights, so it cannot be applied without knowing which model it belongs to.
       def require_base_model
-        return if base_model
+        return refuse_local_base_from_hub if base_model
 
         raise GenerationError, 'base model is unknown; pass base_model: to Adapter.load (or --model to the CLI)'
+      end
+
+      # An adapter from the Hub names its base model on the Hub. Transformers would take a directory of that name instead,
+      # and the working directory may have changed since the adapter was loaded.
+      def refuse_local_base_from_hub
+        return unless @base_from_hub && File.directory?(base_model)
+
+        raise ModelLoadError, "the adapter names the base model #{base_model} on the Hugging Face Hub, but a directory of that name " \
+                              'is here; pass base_model: to Adapter.load (or --model to the CLI) to use one or the other'
       end
 
       # Only the directory the merge was given is cleaned: another one may have taken its place meanwhile, whose files

@@ -9,6 +9,8 @@
 - `adapter.merge` writes a model card (`README.md`) that links the merged model to its base model on the Hugging Face Hub.
   `license:` (`--license` in the CLI) names its license
 - Uploading an adapter or a merged model to the Hugging Face Hub (`push_to_hub`, `rpeft push`), privately unless `private: false` (`--public`) is given
+- `RPEFT::LoRA::Adapter.load` takes the Hugging Face Hub id of an adapter, with `revision:` to pin a commit, and so does `--adapter` in the CLI.
+  It takes the config, the safetensors weights, and RPEFT's metadata from the repository, and nothing else
 
 ### Changed
 

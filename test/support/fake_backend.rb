@@ -88,6 +88,16 @@ class FakeBackend
     end
   end
 
+  # Writes the files given as the response, contents by name, as the real backend writes those of the repository.
+  def download_adapter(config)
+    record(:download_adapter, config)
+    files = @responses.fetch(:download_adapter) { HUB_ADAPTER }
+    files.each do |name, content|
+      File.write(File.join(config['output_dir'], name), content)
+    end
+    {'path' => config['output_dir'], 'commit' => 'abc123'}
+  end
+
   def push_to_hub(config)
     record(:push_to_hub, config)
     @responses.fetch(:push_to_hub) do
@@ -107,6 +117,12 @@ class FakeBackend
     }
     write(result, &on_text)
   end
+
+  HUB_ADAPTER = {
+    'adapter_config.json' => %({"peft_type":"LORA","base_model_name_or_path":"hub/base","r":8}),
+    'adapter_model.safetensors' => 'weights',
+    'rpeft_metadata.json' => %({"kind":"lora_adapter","base_model":"hub/base","lora":{"rank":8}})
+  }.freeze
 
   # Two examples, each answered as the real backend does: to the block as it is done.
   EXAMPLES = [

@@ -16,7 +16,10 @@ module RPEFT
       raise Error, "nothing to save: #{source} is not a local directory" unless File.directory?(source)
 
       dest = File.expand_path(dest)
-      return dest if canonical(source) == canonical(dest)
+      if canonical(source) == canonical(dest)
+        keep(dest)
+        return dest
+      end
       if inside?(source, dest) || inside?(dest, source)
         raise ConfigurationError, "cannot save #{File.expand_path(source)} to #{dest}: one directory contains the other"
       end
@@ -32,6 +35,7 @@ module RPEFT
 
       FileUtils.mkdir_p(File.dirname(dest))
       FileUtils.mv(source, dest)
+      keep(source, dest)
 
       dest
     end
@@ -63,6 +67,44 @@ module RPEFT
       raise unless pending
 
       raise pending, cause: pending.cause
+    end
+
+    # Makes a temporary directory that lasts until this process exits, unless move saves it. A child forked meanwhile
+    # shares the list but made none of it, and leaves it alone.
+    def temporary(prefix)
+      unless @temporary
+        @temporary = {}
+        at_exit { remove_temporary }
+      end
+
+      dir = Dir.mktmpdir(prefix)
+      @temporary[canonical(dir)] = [Process.pid, identity(dir)]
+      dir
+    end
+
+    # Takes the paths off the list of what is removed at exit: what is at them from now on is the caller's.
+    def keep(*paths)
+      paths.each { |path| @temporary&.delete(canonical(path)) }
+    end
+
+    # Removes a temporary directory before the process exits. One that could not be removed is tried again then.
+    def discard(dir)
+      FileUtils.rm_rf(dir)
+      keep(dir) unless File.exist?(dir)
+    end
+
+    # A directory the caller moved away without move may have another in its place, which is not one made here.
+    def remove_temporary
+      @temporary.each do |dir, made|
+        FileUtils.rm_rf(dir) if made == [Process.pid, identity(dir)]
+      rescue SystemCallError
+        next
+      end
+    end
+
+    def identity(dir)
+      stat = File.lstat(dir)
+      [stat.dev, stat.ino]
     end
 
     def replaceable?(dest, markers)

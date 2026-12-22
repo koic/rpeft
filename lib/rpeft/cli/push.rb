@@ -35,6 +35,11 @@ module RPEFT
       end
 
       def execute(options)
+        # Adapter.load would take a Hub id and download it.
+        if options[:adapter] && !File.directory?(options[:adapter])
+          raise ConfigurationError, "nothing to push: #{options[:adapter]} is not a local directory"
+        end
+
         artifact = options[:adapter] ? LoRA::Adapter.load(options[:adapter]) : Model.new(path: options[:model])
         private = !options[:public]
         url = artifact.push_to_hub(options[:repo], private: private)

@@ -1,3 +1,6 @@
+import os
+import shutil
+
 from ._errors import BackendError, stage
 
 # Hidden files and directories at any depth, matched as huggingface_hub matches them, with * crossing
@@ -20,6 +23,74 @@ REPLACED = [
     "adapter_config.json",
     "rpeft_metadata.json",
 ]
+
+
+# What an adapter is loaded from. Only these are taken from a repository, by name, whatever else it holds.
+ADAPTER_CONFIG = "adapter_config.json"
+ADAPTER_WEIGHTS = "adapter_model.safetensors"
+ADAPTER_METADATA = "rpeft_metadata.json"
+
+
+def download_adapter(config):
+    with stage("hub"):
+        repo_id = config["repo_id"]
+        files = {ADAPTER_CONFIG: _fetch(repo_id, ADAPTER_CONFIG, config.get("revision"))}
+        if files[ADAPTER_CONFIG] is None:
+            raise BackendError("model_load", "%s holds no %s, so it is not a LoRA adapter" % (repo_id, ADAPTER_CONFIG))
+        # The cached file lies in a directory named after its commit, which the other files are then taken from, so
+        # that an upload in between cannot pair the config of one adapter with the weights of another.
+        commit = os.path.basename(os.path.dirname(files[ADAPTER_CONFIG]))
+        files[ADAPTER_WEIGHTS] = _fetch(repo_id, ADAPTER_WEIGHTS, commit)
+        if files[ADAPTER_WEIGHTS] is None:
+            # PEFT would look for adapter_model.bin next, a pickle, which can run code as it is read.
+            raise BackendError(
+                "model_load",
+                "%s holds no %s; RPEFT takes the weights of an adapter on the Hub as safetensors alone" % (repo_id, ADAPTER_WEIGHTS),
+            )
+        files[ADAPTER_METADATA] = _fetch(repo_id, ADAPTER_METADATA, commit)
+
+        # Copies rather than the client's cache itself, which other tools share and which holds links.
+        for name, path in files.items():
+            if path is not None:
+                shutil.copyfile(path, os.path.join(config["output_dir"], name))
+
+        return {"path": config["output_dir"], "commit": commit}
+
+
+def _fetch(repo_id, name, revision):
+    """The path of the file in the client's cache, or None where the repository is known not to hold it."""
+    from huggingface_hub import _CACHED_NO_EXIST, hf_hub_download, try_to_load_from_cache
+    from huggingface_hub.errors import (
+        EntryNotFoundError,
+        GatedRepoError,
+        LocalEntryNotFoundError,
+        RepositoryNotFoundError,
+        RevisionNotFoundError,
+    )
+
+    try:
+        return hf_hub_download(repo_id, name, revision=revision)
+    except LocalEntryNotFoundError as error:
+        # A subclass of EntryNotFoundError that says the client could not ask. It remembers what it was told is absent.
+        if try_to_load_from_cache(repo_id, name, revision=revision) is _CACHED_NO_EXIST:
+            return None
+        raise BackendError(
+            "hub", "%s of %s is not in the Hugging Face cache, and the Hub could not be reached" % (name, repo_id)
+        ) from error
+    except EntryNotFoundError:
+        return None
+    except GatedRepoError as error:
+        raise BackendError(
+            "hub", "%s asks its users to accept terms: accept them on its page, and log in with `hf auth login`" % repo_id
+        ) from error
+    except RepositoryNotFoundError as error:
+        raise BackendError(
+            "hub",
+            "%s is neither a directory here nor a repository on the Hugging Face Hub that you can read; "
+            "for a private one, set HF_TOKEN or run `hf auth login`" % repo_id,
+        ) from error
+    except RevisionNotFoundError as error:
+        raise BackendError("hub", "%s has no revision %s" % (repo_id, revision)) from error
 
 
 def push_to_hub(config):

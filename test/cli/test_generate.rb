@@ -13,6 +13,15 @@ class TestCLIGenerate < RPEFTTest
     super
   end
 
+  def test_generates_with_an_adapter_from_the_hub
+    status, out, = run_cli(['generate', '--adapter', 'someone/ruby-lora', '--prompt', 'hi'])
+
+    assert_equal 0, status
+    assert_includes out, 'fake completion'
+    assert_equal 'someone/ruby-lora', @backend.calls.first.last['repo_id']
+    assert_equal 'hub/base', @backend.calls.last.last['model']
+  end
+
   def test_requires_a_prompt
     status, _out, err = run_cli(%w(generate))
 

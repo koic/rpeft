@@ -32,6 +32,14 @@ class TestCLIPush < RPEFTTest
     refute @backend.calls.last.last['private']
   end
 
+  def test_pushes_a_local_adapter_alone
+    status, _out, err = run_cli(['push', '--adapter', 'someone/ruby-lora', '--repo', 'koic/ruby-lora'])
+
+    assert_equal 1, status
+    assert_includes err, 'someone/ruby-lora is not a local directory'
+    assert_empty @backend.calls
+  end
+
   def test_requires_a_repository
     status, _out, err = run_cli(['push', '--adapter', @dir])
 

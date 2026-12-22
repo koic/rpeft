@@ -15,7 +15,7 @@ module RPEFT
       def option_parser(options)
         OptionParser.new do |o|
           o.banner = 'Usage: rpeft evaluate --adapter DIR --dataset FILE [options]'
-          o.on('--adapter DIR', 'LoRA adapter directory, evaluated against its base model') do |v|
+          o.on('--adapter ADAPTER', 'LoRA adapter (directory or Hugging Face id), evaluated against its base model') do |v|
             options[:adapter] = v
           end
           o.on('--dataset FILE', 'JSONL file of examples in the format the adapter was trained on, instruction or messages') do |v|

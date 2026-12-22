@@ -16,7 +16,7 @@ module RPEFT
         parser.on('--model MODEL', 'Model directory or Hugging Face model id (base model override with --adapter)') do |v|
           options[:model] = v
         end
-        parser.on('--adapter DIR', 'LoRA adapter directory, applied on top of its base model without merging') do |v|
+        parser.on('--adapter ADAPTER', 'LoRA adapter (directory or Hugging Face id), applied on top of its base model without merging') do |v|
           options[:adapter] = v
         end
       end

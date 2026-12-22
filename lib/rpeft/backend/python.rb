@@ -97,6 +97,10 @@ module RPEFT
         call(:check_dataset, config, default_error: DatasetError)
       end
 
+      def download_adapter(config)
+        call(:download_adapter, config, default_error: HubError)
+      end
+
       def push_to_hub(config)
         call(:push_to_hub, config, default_error: HubError)
       end
