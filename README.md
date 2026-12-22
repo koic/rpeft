@@ -438,6 +438,10 @@ RPEFT::Model.new(path: 'Qwen/Qwen2.5-Coder-7B').generate(prompt, quantization: :
 
 The model on disk stays as it is; only its copy in memory is quantized, and it may answer a little differently than in its own precision.
 
+A base model saved in 4-bit NF4, as some are shared, loads in 4-bit whatever the options, so training on it takes it as `quantization: :nf4` and records it so.
+A base model saved quantized any other way, such as in FP4 or 8-bit, is refused before training. Transformers cannot save a model loaded from a 4-bit checkpoint,
+so a merge onto one is refused too: merge onto the same model in full precision, given as `base_model:` to `Adapter.load` (`--model` in the CLI).
+
 ### Dataset
 
 Each line of a JSONL dataset is a JSON object in one of three shapes. The simplest has a `text` key:

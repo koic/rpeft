@@ -959,6 +959,102 @@ class TestLoRAIntegration < Minitest::Test
     assert_equal({'model.embed_tokens' => [IM_END], 'lm_head' => [IM_END]}, trainable_token_indices(adapter.path))
   end
 
+  def test_lora_train_prepares_and_records_a_base_model_saved_in_nf4
+    require_bitsandbytes
+    base = saved_in_4_bit(wide_enough_for_4_bit(TINY_MODEL), 'nf4')
+    # Prepared as a quantized model is, which turns gradient checkpointing on: seen as LoRA is applied to it.
+    PyCall.exec(<<~PYTHON)
+      from rpeft_backend import _training
+      rpeft_test_checkpointing = []
+      rpeft_test_apply_lora = _training._apply_lora
+      def rpeft_test_watched_apply_lora(model, *args, **kwargs):
+          rpeft_test_checkpointing.append(bool(getattr(model, "is_gradient_checkpointing", False)))
+          return rpeft_test_apply_lora(model, *args, **kwargs)
+      _training._apply_lora = rpeft_test_watched_apply_lora
+    PYTHON
+
+    adapter = RPEFT::LoRA.train(
+      model: base, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+
+    assert_equal [true], PyCall.eval('rpeft_test_checkpointing').to_a
+    # Recorded as if quantization: :nf4 had been given, so generation loads the base model as it was trained on.
+    assert_equal 'nf4', adapter.metadata.dig('training', 'quantization')
+    assert_instance_of String, adapter.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+  ensure
+    PyCall.exec('_training._apply_lora = rpeft_test_apply_lora') if base
+  end
+
+  # A composite model such as Gemma 3 may hold its quantization_config in its text config, where Transformers looks too.
+  def test_a_quantization_config_in_the_text_config_is_seen_before_loading
+    RPEFT.check
+    transformers = PyCall.import_module('transformers')
+    composite = File.join(@workdir, 'composite')
+    text_config = {model_type: 'gemma3_text', quantization_config: {quant_method: 'bitsandbytes', load_in_4bit: true, bnb_4bit_quant_type: 'nf4'}}
+    transformers.Gemma3Config.new(text_config: text_config).save_pretrained(composite)
+    adapter = RPEFT::LoRA.train(
+      model: TINY_MODEL, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+
+    assert PyCall.import_module('rpeft_backend._models').saved_quantized(composite)
+    # Refused before anything is loaded: the directory holds a config alone.
+    error = assert_raises(RPEFT::MergeError) {
+      RPEFT::LoRA::Adapter.load(adapter.path, base_model: composite).merge(output_dir: File.join(@workdir, 'merged'))
+    }
+    assert_match(/is saved quantized/, error.message)
+  end
+
+  def test_lora_train_refuses_a_base_model_saved_quantized_other_than_in_nf4
+    require_bitsandbytes
+    base = saved_in_4_bit(wide_enough_for_4_bit(TINY_MODEL), 'fp4')
+
+    error = assert_raises(RPEFT::TrainingError) {
+      RPEFT::LoRA.train(model: base, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, device: :cpu)
+    }
+
+    assert_match(/saved quantized \(4-bit fp4\), which RPEFT does not train or generate with/, error.message)
+  end
+
+  def test_a_base_model_saved_quantized_loads_on_the_device_asked_for
+    require_bitsandbytes
+    full = wide_enough_for_4_bit(TINY_MODEL)
+    base = saved_in_4_bit(full, 'nf4')
+    # Transformers would put a checkpoint saved quantized on CUDA where there is one, which CI has not, so the call is watched.
+    PyCall.exec(<<~PYTHON)
+      import transformers
+      rpeft_test_placements = []
+      rpeft_test_auto = transformers.AutoModelForCausalLM.from_pretrained
+      def rpeft_test_watched(*args, **kwargs):
+          rpeft_test_placements.append(str(kwargs.get("device_map")))
+          return rpeft_test_auto(*args, **kwargs)
+      transformers.AutoModelForCausalLM.from_pretrained = rpeft_test_watched
+    PYTHON
+    models = PyCall.import_module('rpeft_backend._models')
+
+    models.load_tokenizer_and_model(base, 'float32', 'cpu')
+    models.load_tokenizer_and_model(full, 'float32', 'cpu')
+
+    assert_equal ["{'': 'cpu'}", 'None'], PyCall.eval('rpeft_test_placements').to_a.map(&:to_s)
+  ensure
+    PyCall.exec('transformers.AutoModelForCausalLM.from_pretrained = rpeft_test_auto') if base
+  end
+
+  def test_merging_onto_a_base_model_saved_quantized_is_refused_and_works_onto_it_in_full_precision
+    require_bitsandbytes
+    full = wide_enough_for_4_bit(TINY_MODEL)
+    base = saved_in_4_bit(full, 'nf4')
+    adapter = RPEFT::LoRA.train(
+      model: base, dataset: @dataset, output_dir: File.join(@workdir, 'adapter'), rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu
+    )
+
+    # Transformers has no reverse of the conversion it loads a 4-bit checkpoint with, so the merge could not be saved.
+    error = assert_raises(RPEFT::MergeError) { adapter.merge(output_dir: File.join(@workdir, 'merged')) }
+    assert_match(/is saved quantized, and a merge onto it cannot be saved; merge onto the same model in full precision/, error.message)
+
+    merged = RPEFT::LoRA::Adapter.load(adapter.path, base_model: full).merge(output_dir: File.join(@workdir, 'merged-full'))
+    assert_instance_of String, merged.generate('Ruby is', max_new_tokens: 4, device: :cpu)
+  end
+
   def test_quantization_without_bitsandbytes_names_the_package_to_install
     RPEFT.check
     PyCall.exec(<<~PYTHON)
@@ -1494,6 +1590,18 @@ class TestLoRAIntegration < Minitest::Test
   end
 
   private
+
+  # A copy of model loaded in 4-bit and saved so, with its quantization_config, as a checkpoint shared already
+  # quantized is: Transformers loads it quantized whatever the caller passes.
+  def saved_in_4_bit(model, quant_type)
+    transformers = PyCall.import_module('transformers')
+    torch = PyCall.import_module('torch')
+    path = File.join(@workdir, "#{File.basename(model)}-saved-#{quant_type}")
+    config = transformers.BitsAndBytesConfig.new(load_in_4bit: true, bnb_4bit_quant_type: quant_type, bnb_4bit_compute_dtype: torch.float32)
+    transformers.AutoModelForCausalLM.from_pretrained(model, quantization_config: config, device_map: {'' => 'cpu'}).save_pretrained(path)
+    transformers.AutoTokenizer.from_pretrained(model).save_pretrained(path)
+    path
+  end
 
   # bitsandbytes is optional for users, so a development environment may lack it; CI installs it.
   def require_bitsandbytes

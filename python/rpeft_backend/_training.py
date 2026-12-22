@@ -27,8 +27,15 @@ def train_lora(config, on_progress=None):
             trust_remote_code=config.get("trust_remote_code", False),
             quantization=config.get("quantization"),
         )
-        # As the model was loaded, which is what generation with the adapter must load it as again.
-        quantization = config.get("quantization") if getattr(model, "is_loaded_in_4bit", False) else None
+        # As the model was loaded, which is what generation with the adapter must load it as again. A checkpoint saved
+        # quantized loads so without quantization:, and is prepared and recorded as if it had been asked for.
+        quantization = _models.loaded_quantization(model)
+        if quantization not in (None, "nf4"):
+            raise BackendError(
+                "training",
+                "the base model is saved quantized (%s), which RPEFT does not train or generate with; "
+                "train on a base model in full precision, or one saved in 4-bit NF4" % quantization,
+            )
         dataset, skipped = _load_dataset(config, tokenizer, "dataset")
         eval_dataset = None
         eval_skipped = None

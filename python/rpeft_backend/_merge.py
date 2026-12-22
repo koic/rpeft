@@ -1,7 +1,7 @@
 import gc
 
 from . import _chat, _models, _printable
-from ._errors import stage
+from ._errors import BackendError, stage
 
 
 def merge_lora(config):
@@ -19,6 +19,14 @@ def merge_lora(config):
 
         merged = None
         try:
+            # A base checkpoint saved quantized loads quantized, and Transformers cannot save a model loaded so: it has
+            # no reverse of the conversion it loaded the weights with. Refused before anything is loaded.
+            if _models.saved_quantized(base_model):
+                raise BackendError(
+                    "merge",
+                    "the base model %s is saved quantized, and a merge onto it cannot be saved; merge onto the same model "
+                    "in full precision, given as base_model: to Adapter.load (--model in the CLI)" % base_model,
+                )
             # Merging is elementwise weight math; CPU is
             # the memory-safest place for it and speed is irrelevant.
             # Said outright: left out, Transformers asks on stdin whether to run code a base model brings.

@@ -266,6 +266,30 @@ class TestGGUF < RPEFTTest
     assert_match(/merge it/, error.message)
   end
 
+  def test_rejects_a_model_saved_quantized_by_bitsandbytes_before_running_the_converter
+    # As a merge onto a base saved in 4-bit is saved.
+    File.write(
+      File.join(@model_dir, 'config.json'),
+      JSON.generate('model_type' => 'qwen2', 'quantization_config' => {'quant_method' => 'bitsandbytes', 'load_in_4bit' => true})
+    )
+
+    error = assert_raises(RPEFT::ConfigurationError) { export }
+
+    assert_match(/saved quantized by bitsandbytes, which the GGUF converter does not take/, error.message)
+    assert_empty @commands
+  end
+
+  def test_rejects_a_composite_model_whose_text_config_is_saved_quantized_by_bitsandbytes
+    # As a composite model such as Gemma 3 may hold it.
+    text_config = {'model_type' => 'gemma3_text', 'quantization_config' => {'quant_method' => 'bitsandbytes', 'load_in_4bit' => true}}
+    File.write(File.join(@model_dir, 'config.json'), JSON.generate('model_type' => 'gemma3', 'text_config' => text_config))
+
+    error = assert_raises(RPEFT::ConfigurationError) { export }
+
+    assert_match(/saved quantized by bitsandbytes/, error.message)
+    assert_empty @commands
+  end
+
   def test_rejects_a_directory_without_a_config_json
     FileUtils.rm(File.join(@model_dir, 'config.json'))
 

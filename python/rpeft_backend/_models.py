@@ -13,6 +13,10 @@ def load_tokenizer_and_model(base_model, dtype, device, trust_remote_code=False,
 
         _printable.cover_transformers()
         options = _quantization_options(quantization, dtype, device)
+        if not options and saved_quantized(base_model, trust_remote_code):
+            # Transformers loads a checkpoint saved quantized as it was saved, onto CUDA where there is one unless told
+            # otherwise, so it is told the device it would otherwise be moved to.
+            options = {"device_map": {"": device}}
         tokenizer = load_tokenizer(base_model, trust_remote_code=trust_remote_code)
         model = AutoModelForCausalLM.from_pretrained(
             base_model,
@@ -26,6 +30,31 @@ def load_tokenizer_and_model(base_model, dtype, device, trust_remote_code=False,
         model.config.pad_token_id = tokenizer.pad_token_id
 
         return tokenizer, model
+
+
+def saved_quantized(base_model, trust_remote_code=False):
+    """Whether the checkpoint's config holds a quantization_config, read without loading any weights."""
+    from transformers import AutoConfig
+
+    config = AutoConfig.from_pretrained(base_model, trust_remote_code=trust_remote_code)
+    # Where Transformers looks too (get_hf_quantizer): a composite model such as Gemma 3 may hold it in its text config.
+    return (
+        getattr(config, "quantization_config", None) or getattr(config.get_text_config(decoder=True), "quantization_config", None)
+    ) is not None
+
+
+def loaded_quantization(model):
+    """How a loaded model is quantized: None in full precision, "nf4" in 4-bit NF4, or a description of anything else."""
+    config = getattr(model.config, "quantization_config", None)
+    if config is None and getattr(model, "hf_quantizer", None) is None:
+        return None
+    if getattr(model, "is_loaded_in_4bit", False):
+        quant_type = config.get("bnb_4bit_quant_type") if isinstance(config, dict) else getattr(config, "bnb_4bit_quant_type", None)
+        return "nf4" if quant_type == "nf4" else "4-bit %s" % quant_type
+    if getattr(model, "is_loaded_in_8bit", False):
+        return "8-bit"
+    method = config.get("quant_method") if isinstance(config, dict) else getattr(config, "quant_method", None)
+    return str(getattr(method, "value", method) or "quantized")
 
 
 def _quantization_options(quantization, dtype, device):

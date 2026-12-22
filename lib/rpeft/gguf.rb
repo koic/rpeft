@@ -158,8 +158,24 @@ module RPEFT
         raise ConfigurationError, "#{dir} has no config.json, so it is not a Transformers model directory" unless File.file?(File.join(dir, 'config.json'))
 
         refuse_custom_code(dir)
+        refuse_bitsandbytes(dir)
 
         dir
+      end
+
+      # The converter does not take a checkpoint saved quantized by bitsandbytes, as some models are shared, so it is
+      # refused before the converter runs. Read after refuse_custom_code has checked the JSON.
+      def refuse_bitsandbytes(dir)
+        config = JSON.parse(File.read(File.join(dir, 'config.json')), allow_nan: true)
+        return unless config.is_a?(Hash)
+
+        # Where Transformers looks too: a composite model such as Gemma 3 may hold it in its text config.
+        text_config = config['text_config'].is_a?(Hash) ? config['text_config'] : {}
+        quantization = config['quantization_config'] || text_config['quantization_config']
+        return unless quantization.is_a?(Hash) && quantization['quant_method'] == 'bitsandbytes'
+
+        raise ConfigurationError, "#{dir} is saved quantized by bitsandbytes, which the GGUF converter does not take; " \
+                                  'merge the adapter onto a base model in full precision before exporting'
       end
 
       # A model RPEFT merged ships no custom code, so a directory that does is refused rather than trusted:

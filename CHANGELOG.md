@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A base model saved quantized other than in 4-bit NF4 is refused before training with `RPEFT::TrainingError`, a merge onto a base model saved quantized
+  with `RPEFT::MergeError`, as Transformers cannot save it, and GGUF export of a model saved by bitsandbytes with `RPEFT::ConfigurationError`
+
+### Fixed
+
+- Training on a base model saved in 4-bit NF4 prepares it and records it as `quantization: :nf4` does, so the adapter generates with its base in 4-bit again,
+  and such a model loads on the device asked for rather than on a GPU Transformers picks
+
 ## 0.14.0 (2026-12-24)
 
 An adapter can now be shared on the Hugging Face Hub and used by its id, without a download by hand.
