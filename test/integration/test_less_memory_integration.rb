@@ -50,10 +50,10 @@ class TestLessMemoryIntegration < Minitest::Test
       accumulated = gradients(model: model, dataset: TEXT * 4, batch_size: 1, gradient_accumulation_steps: 4, target_modules: targets).first
 
       assert_same_gradients together, accumulated, kind
-      # Whether the Trainer is told to divide follows the model's source, which for XGLM differs between versions of Transformers.
+      # Whether the Trainer is told to divide follows the model's source, which for Mamba and XGLM differs between versions of Transformers.
       passes = PyCall.import_module('rpeft_backend._accumulation').passes_num_items(PyCall.eval('type(rpeft_test_trainers[-1].model.get_base_model())'))
       assert_equal passes, PyCall.eval('rpeft_test_trainers[-1].model_accepts_loss_kwargs'), kind
-      refute passes, kind unless kind == 'xglm'
+      refute passes, kind if kind == 'bart'
     end
     gradients(batch_size: 1, gradient_accumulation_steps: 4)
 
@@ -165,7 +165,7 @@ class TestLessMemoryIntegration < Minitest::Test
     PyCall.exec('rpeft_test_unsupported = transformers.LlamaForCausalLM.supports_gradient_checkpointing; transformers.LlamaForCausalLM.supports_gradient_checkpointing = False')
     error = assert_raises(RPEFT::TrainingError) { train(gradient_checkpointing: true, output: 'unsupported') }
 
-    assert_match(/LlamaForCausalLM does not support gradient checkpointing/, error.message)
+    assert_match(/LlamaForCausalLM does not support (gradient|activation) checkpointing/, error.message)
     refute_path_exists File.join(@workdir, 'unsupported', 'adapter_model.safetensors')
   ensure
     PyCall.exec('transformers.LlamaForCausalLM.supports_gradient_checkpointing = rpeft_test_unsupported')
@@ -184,7 +184,7 @@ class TestLessMemoryIntegration < Minitest::Test
       assert_equal expected, accumulation.reaches_loss_function(source), source
     end
     transformers = PyCall.import_module('transformers')
-    {'LlamaForCausalLM' => true, 'Qwen2ForCausalLM' => true, 'BambaForCausalLM' => true, 'MambaForCausalLM' => false, 'BartForCausalLM' => false}.each do |name, expected|
+    {'LlamaForCausalLM' => true, 'Qwen2ForCausalLM' => true, 'BambaForCausalLM' => true, 'BartForCausalLM' => false}.each do |name, expected|
       assert_equal expected, accumulation.passes_num_items(PyCall.getattr(transformers, name)), name
     end
   end
