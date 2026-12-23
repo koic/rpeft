@@ -62,6 +62,45 @@ class TestCLILoRATrain < RPEFTTest
     refute config['train_on_prompt']
   end
 
+  def test_trains_an_adapter_further
+    write_adapter
+    status, out, = run_cli(['lora', 'train', '--adapter', @adapter, '--dataset', @dataset, '--output', File.join(@workdir, 'further'), '--epochs', '1'])
+
+    assert_equal 0, status
+    assert_equal [@adapter, 'fake/base', 1], @backend.calls.last.last.values_at('adapter_path', 'base_model', 'epochs')
+    assert_includes out, "Adapter saved to #{File.join(@workdir, 'further')}"
+
+    run_cli(['lora', 'train', '--adapter', @adapter, '--model', 'other/base', '--dataset', @dataset, '--output', File.join(@workdir, 'further')])
+
+    assert_equal 'other/base', @backend.calls.last.last['base_model']
+  end
+
+  def test_an_adapter_trained_further_keeps_its_settings
+    write_adapter
+    [%w(--rank 4), %w(--alpha 4), %w(--dropout 0.1), %w(--target-modules q_proj), %w(--quantization nf4)].each do |option|
+      status, _out, err = run_cli(['lora', 'train', '--adapter', @adapter, '--dataset', @dataset, '--output', File.join(@workdir, 'further'), *option])
+
+      refute_equal 0, status
+      assert_includes err, "#{option.first} cannot be combined with --adapter"
+    end
+    assert_empty @backend.calls
+  end
+
+  def test_dry_run_checks_the_dataset_against_the_adapter
+    write_adapter
+    options = ['lora', 'train', '--adapter', @adapter, '--dataset', @dataset, '--dry-run']
+    status, = run_cli(options)
+
+    assert_equal 0, status
+    assert_equal 'fake/base', @backend.calls.last.last['model']
+
+    write_adapter('dataset_format' => 'messages')
+    status, out, = run_cli(options)
+
+    assert_equal 1, status
+    assert_match(/^Adapter:   the adapter was trained on messages records, so it cannot go on with/, out)
+  end
+
   def test_seed_reaches_the_backend
     options = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--seed']
     status, = run_cli([*options, '7'])
@@ -389,6 +428,13 @@ class TestCLILoRATrain < RPEFTTest
   end
 
   private
+
+  def write_adapter(training = {})
+    @adapter = File.join(@workdir, 'trained')
+    FileUtils.mkdir_p(@adapter)
+    File.write(File.join(@adapter, 'adapter_config.json'), JSON.generate('peft_type' => 'LORA', 'r' => 4, 'lora_alpha' => 8, 'lora_dropout' => 0.1, 'target_modules' => %w(q_proj)))
+    File.write(File.join(@adapter, 'rpeft_metadata.json'), JSON.generate('base_model' => 'fake/base', 'training' => training))
+  end
 
   def dry_run(dataset, eval_dataset)
     run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', dataset, '--eval-dataset', eval_dataset])

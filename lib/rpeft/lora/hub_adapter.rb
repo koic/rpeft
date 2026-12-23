@@ -33,13 +33,13 @@ module RPEFT
         Directory.discard(dir) if dir && !loaded
       end
 
-      def check_config(repo_id, dir)
+      def check_config(name, dir)
         config = read(dir, Adapter::PEFT_CONFIG_FILE)
         unless config['peft_type'] == PEFT_TYPE
-          raise ModelLoadError, "#{repo_id} is not a LoRA adapter: its peft_type is #{config['peft_type'].inspect}"
+          raise ModelLoadError, "#{name} is not a LoRA adapter: its peft_type is #{config['peft_type'].inspect}"
         end
         # With it, PEFT imports the module the config names.
-        raise ModelLoadError, "#{repo_id} sets megatron_config, which RPEFT does not load from the Hub" if config['megatron_config']
+        raise ModelLoadError, "#{name} sets megatron_config, which RPEFT does not load" if config['megatron_config']
       end
 
       def check_base_model(repo_id, dir)

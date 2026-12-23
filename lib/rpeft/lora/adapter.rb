@@ -124,6 +124,23 @@ module RPEFT
         Hub.push(path, repo_id, private: private)
       end
 
+      # Goes on training from this adapter and returns a new one; this one stays as it is. It takes the options of LoRA.train
+      # that are about the run. Those about the adapter, such as rank: and quantization:, stay as they were, and so does the
+      # base model. The learning rate starts anew. A block is called with a Progress, as by LoRA.train.
+      def train(dataset:, eval_dataset: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
+        require_base_model(ConfigurationError)
+        raise ModelLoadError, "#{path} holds no #{PEFT_CONFIG_FILE}" unless File.file?(File.join(path, PEFT_CONFIG_FILE))
+
+        HubAdapter.check_config(path, path)
+        LoRA.continue(
+          self,
+          dataset: dataset, eval_dataset: eval_dataset, epochs: epochs, batch_size: batch_size, learning_rate: learning_rate, max_length: max_length,
+          train_on_prompt: train_on_prompt, output_dir: output_dir, device: device, checkpoints: checkpoints, resume: resume,
+          early_stopping_patience: early_stopping_patience, eval_split: eval_split, gradient_accumulation_steps: gradient_accumulation_steps,
+          gradient_checkpointing: gradient_checkpointing, seed: seed, on_progress: on_progress
+        )
+      end
+
       # Merges the learned update into the base model weights
       # (W = W0 + (alpha / r) B A) and returns the resulting standalone Model.
       # license: is written to the model card; a merged model is under its base model's license.
@@ -263,6 +280,22 @@ module RPEFT
         nil
       end
 
+      # @api private
+      def trained_quantization
+        quantization
+      end
+
+      # @api private
+      #
+      # Raises unless this adapter can go on with records of this format. A transcript is rendered with the chat template
+      # and the others are not, and the format recorded decides how the adapter is asked and how merging ends a turn.
+      def refuse_format(format)
+        recorded = training_value('dataset_format').to_s.to_sym
+        return if !Dataset::BACKEND_FORMATS.key?(recorded) || Dataset.comparable?(format, recorded)
+
+        raise ConfigurationError, "the adapter was trained on #{recorded} records, so it cannot go on with #{format} records"
+      end
+
       private
 
       # A base model trained in 4-bit is loaded the same way to generate with its adapter: in 16-bit, a model
@@ -286,10 +319,10 @@ module RPEFT
       end
 
       # An adapter is a delta against specific base weights, so it cannot be applied without knowing which model it belongs to.
-      def require_base_model
+      def require_base_model(error = GenerationError)
         return refuse_local_base_from_hub if base_model
 
-        raise GenerationError, 'base model is unknown; pass base_model: to Adapter.load (or --model to the CLI)'
+        raise error, 'base model is unknown; pass base_model: to Adapter.load (or --model to the CLI)'
       end
 
       # An adapter from the Hub names its base model on the Hub. Transformers would take a directory of that name instead,

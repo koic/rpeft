@@ -45,36 +45,15 @@ module RPEFT
           eval_split: eval_split,
           seed: seed
         }
-        model = Arguments.model(model, 'model')
-        output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
-        validate_options(options)
-        validate_resume(resume, output_dir)
-        validate_eval_split(eval_split, eval_dataset)
-        validate_early_stopping(early_stopping_patience, eval_dataset || eval_split, resume)
-        training_dataset = Dataset.coerce(dataset)
-        evaluation_dataset = coerce_eval_dataset(eval_dataset, training_dataset)
-        adapter_dir = prepare_output_dir(output_dir)
-        resolved_device = Device.resolve(device)
+        run(Arguments.model(model, 'model'), dataset, eval_dataset, output_dir, device, options, on_progress)
+      end
 
-        options[:eval_dataset] = evaluation_dataset
-        options[:dataset_format] = training_dataset.format.to_s
-        result = run_backend(request_payload(model, training_dataset, adapter_dir, resolved_device, options), on_progress)
-
-        adapter = build_adapter(
-          adapter_dir: adapter_dir,
-          model: model,
-          dataset_name: training_dataset.name,
-          device: resolved_device,
-          options: options,
-          result: result
-        )
-      ensure
-        # A temporary directory is never returned to the caller, so a failed or interrupted run leaves nothing anyone
-        # could resume from. An explicit output_dir is kept for resume: true.
-        FileUtils.rm_rf(adapter_dir) if adapter_dir && output_dir.nil? && !adapter
-        # Datasets given as Dataset objects belong to the caller and may be reused for another run.
-        training_dataset.discard if training_dataset && !training_dataset.equal?(dataset)
-        evaluation_dataset.discard if evaluation_dataset && !evaluation_dataset.equal?(eval_dataset)
+      # @api private
+      #
+      # Goes on training source, an Adapter, whose own files settle the options about the adapter itself; see Adapter#train.
+      def continue(source, dataset:, eval_dataset:, output_dir:, device:, on_progress:, **options)
+        options[:quantization] = source.trained_quantization
+        run(Arguments.model(source.base_model, 'base_model'), dataset, eval_dataset, output_dir, device, options, on_progress, source)
       end
 
       # Reads the dataset as train would with these options, with the base model's tokenizer alone, and returns
@@ -94,6 +73,42 @@ module RPEFT
 
       private
 
+      def run(model, dataset, eval_dataset, output_dir, device, options, on_progress, source = nil)
+        output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
+        validate_options(options)
+        validate_resume(options[:resume], output_dir)
+        validate_eval_split(options[:eval_split], eval_dataset)
+        validate_early_stopping(options[:early_stopping_patience], eval_dataset || options[:eval_split], options[:resume])
+        Directory.refuse_overlap(source.path, output_dir) if source && output_dir
+        training_dataset = Dataset.coerce(dataset)
+        source&.refuse_format(training_dataset.format)
+        evaluation_dataset = coerce_eval_dataset(eval_dataset, training_dataset)
+        adapter_dir = prepare_output_dir(output_dir)
+        resolved_device = Device.resolve(device)
+
+        options[:eval_dataset] = evaluation_dataset
+        options[:dataset_format] = training_dataset.format.to_s
+        payload = request_payload(model, training_dataset, adapter_dir, resolved_device, options, source)
+        result = run_backend(payload, on_progress)
+
+        adapter = build_adapter(
+          adapter_dir: adapter_dir,
+          model: model,
+          dataset_name: training_dataset.name,
+          device: resolved_device,
+          options: options,
+          result: result,
+          continued: !source.nil?
+        )
+      ensure
+        # A temporary directory is never returned to the caller, so a failed or interrupted run leaves nothing anyone
+        # could resume from. An explicit output_dir is kept for resume: true.
+        FileUtils.rm_rf(adapter_dir) if adapter_dir && output_dir.nil? && !adapter
+        # Datasets given as Dataset objects belong to the caller and may be reused for another run.
+        training_dataset.discard if training_dataset && !training_dataset.equal?(dataset)
+        evaluation_dataset.discard if evaluation_dataset && !evaluation_dataset.equal?(eval_dataset)
+      end
+
       # The backend is given a block even when the caller gave none: an exception raised while the block runs ends the run,
       # and Interrupt is such an exception, so Ctrl-C then ends a run at the next logged step rather than after the last one.
       def run_backend(payload, on_progress)
@@ -103,19 +118,24 @@ module RPEFT
       end
 
       def validate_options(options)
+        # An adapter trained further has settled those about the adapter.
         POSITIVE_INTEGER_OPTIONS.each do |key|
+          next unless options.key?(key)
+
           value = options[key]
           if !value.is_a?(Integer) || !value.positive?
             raise ConfigurationError, "#{key} must be a positive Integer, got #{value.inspect}"
           end
         end
         POSITIVE_NUMBER_OPTIONS.each do |key|
+          next unless options.key?(key)
+
           value = options[key]
           if !value.is_a?(Numeric) || !value.positive?
             raise ConfigurationError, "#{key} must be a positive number, got #{value.inspect}"
           end
         end
-        validate_dropout(options[:dropout])
+        validate_dropout(options[:dropout]) if options.key?(:dropout)
         validate_target_modules(options[:target_modules])
         validate_train_on_prompt(options[:train_on_prompt])
         validate_gradient_checkpointing(options[:gradient_checkpointing])
@@ -205,9 +225,10 @@ module RPEFT
         Directory.prepare(output_dir, markers: [*Adapter::REPLACE_MARKERS, Adapter::TRAINER_DIR])
       end
 
-      def request_payload(model, dataset, adapter_dir, device, options)
+      def request_payload(model, dataset, adapter_dir, device, options, source)
         payload = {
           'base_model' => model,
+          'adapter_path' => source&.path,
           'dataset_path' => dataset.path,
           'dataset_format' => dataset.backend_format,
           'output_dir' => adapter_dir,
@@ -228,12 +249,8 @@ module RPEFT
           'resume_from_checkpoint' => options[:resume],
           'early_stopping_patience' => options[:early_stopping_patience],
           'eval_split' => options[:eval_split],
-          'lora' => {
-            'r' => options[:rank],
-            'alpha' => options[:alpha],
-            'dropout' => options[:dropout],
-            'target_modules' => options[:target_modules]
-          }
+          # Read from the adapter's own config where there is one to go on with.
+          'lora' => source ? {} : lora_payload(options)
         }
         if options[:eval_dataset]
           payload['eval_dataset_path'] = options[:eval_dataset].path
@@ -243,7 +260,20 @@ module RPEFT
         payload
       end
 
-      def build_adapter(adapter_dir:, model:, dataset_name:, device:, options:, result:)
+      def lora_payload(options)
+        {
+          'r' => options[:rank],
+          'alpha' => options[:alpha],
+          'dropout' => options[:dropout],
+          'target_modules' => options[:target_modules]
+        }
+      end
+
+      def build_adapter(adapter_dir:, model:, dataset_name:, device:, options:, result:, continued:)
+        if continued
+          options = options.merge(result.dig('effective_config', 'lora').slice('alpha', 'dropout').transform_keys(&:to_sym))
+          options[:rank] = result.dig('effective_config', 'lora', 'r')
+        end
         target_modules = result.dig('effective_config', 'lora', 'target_modules') || options[:target_modules]
         metadata = build_metadata(
           model: model,
@@ -251,7 +281,8 @@ module RPEFT
           device: device,
           options: options,
           target_modules: target_modules,
-          result: result
+          result: result,
+          continued: continued
         )
         File.write(File.join(adapter_dir, Adapter::METADATA_FILE), "#{JSON.pretty_generate(metadata)}\n")
         # In place of the template PEFT wrote moments before; the directory is this run's own.
@@ -268,7 +299,7 @@ module RPEFT
         )
       end
 
-      def build_metadata(model:, dataset_name:, device:, options:, target_modules:, result:)
+      def build_metadata(model:, dataset_name:, device:, options:, target_modules:, result:, continued:)
         {
           'schema_version' => 1,
           'rpeft_version' => VERSION,
@@ -282,6 +313,8 @@ module RPEFT
             'target_modules' => target_modules
           },
           'training' => {
+            # Whether it went on from an earlier adapter, whose runs are not in this record.
+            'continued' => continued,
             'dataset' => dataset_name,
             'dataset_format' => options[:dataset_format],
             'epochs' => options[:epochs],

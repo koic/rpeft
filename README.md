@@ -12,6 +12,7 @@ It is an independent project, not affiliated with Hugging Face.
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
 - Early stopping at the epoch with the lowest validation loss, measured on a share of the dataset held out for it
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
+- Training an adapter further on more examples, such as one from the Hugging Face Hub
 - The same adapter again from the same seed, so that options can be compared
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
@@ -394,6 +395,29 @@ of its attention layers; LoRA adds its trainable weights to the targeted ones an
   or when the defaults do not learn the task well enough. It trains more parameters, 4.4 million instead of 540 thousand on `Qwen/Qwen2.5-Coder-0.5B`,
   so a run takes longer and needs more memory, and the adapter is larger.
 - An Array names the modules, such as `%w(q_proj v_proj)`, for a choice of your own.
+
+### Training an adapter further
+
+`adapter.train` goes on from an adapter with more examples, without starting over from the base model. It is for when the examples the adapter was trained on
+are not at hand, as with one from the Hugging Face Hub, or are too many to train on again. With all of them at hand, training anew on everything together may do better.
+It returns a new adapter and leaves the first as it is:
+
+```ruby
+adapter = RPEFT::LoRA::Adapter.load('./ruby-lora') # or its Hugging Face Hub id
+better = adapter.train(dataset: 'more.jsonl', epochs: 1, output_dir: './ruby-lora-2')
+```
+
+```console
+$ rpeft lora train --adapter ./ruby-lora --dataset more.jsonl --epochs 1 --output ./ruby-lora-2
+```
+
+- Trained on the new examples alone, an adapter can lose some of what the earlier ones taught, so mix some of those in. An [evaluation](#evaluation) of both adapters on
+  the same examples shows whether it did.
+- `rank:`, `alpha:`, `dropout:`, `target_modules:`, and `quantization:` are the adapter's and cannot be given. The other options are those of `RPEFT::LoRA.train`,
+  with their defaults rather than the values of the earlier run. The learning rate starts anew, so a lower one than at first may do.
+- An adapter trained on chat messages goes on with messages, and one trained on text or instructions with either of those.
+- The adapter may come from plain PEFT, if it is LoRA of the kind RPEFT trains; one with DoRA, rsLoRA, trained biases, or `modules_to_save`, for example, is refused.
+- `resume: true` is something else: it takes up a run that was interrupted, from its checkpoints.
 
 ### Repeating a run
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- `RPEFT::LoRA::Adapter#train` (`rpeft lora train --adapter`) trains an adapter further, on more examples, and returns a new one
 - `RPEFT::LoRA.train` accepts `seed:` (`--seed`), 42 by default. `eval_split:` holds out the same examples whatever it is
 
 ### Changed

@@ -10,6 +10,8 @@ module RPEFT
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
+      # What an adapter trained further has settled.
+      ADAPTER_OPTIONS = %i(rank alpha dropout target_modules quantization).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
       WARNING_NAMES = {'leak' => 'leaked', 'conflict' => 'conflicting', 'duplicate' => 'repeated'}.freeze
 
@@ -17,9 +19,12 @@ module RPEFT
 
       def option_parser(options)
         OptionParser.new do |o|
-          o.banner = 'Usage: rpeft lora train --model MODEL --dataset FILE {--output DIR | --dry-run} [options]'
+          o.banner = 'Usage: rpeft lora train {--model MODEL | --adapter ADAPTER} --dataset FILE {--output DIR | --dry-run} [options]'
           o.on('--model MODEL', 'Base model (Hugging Face id or local path)') do |v|
             options[:model] = v
+          end
+          o.on('--adapter ADAPTER', 'Adapter to train further (directory or Hugging Face id), kept as it is; --model then overrides its base model') do |v|
+            options[:adapter] = v
           end
           o.on('--dataset FILE', %(Training dataset (JSONL with "text", "instruction"/"output", or "messages" lines))) do |v|
             options[:dataset] = v
@@ -90,10 +95,13 @@ module RPEFT
       end
 
       def required_options_for(options)
-        options[:dry_run] ? DRY_RUN_REQUIRED_OPTIONS : REQUIRED_OPTIONS
+        required = options[:dry_run] ? DRY_RUN_REQUIRED_OPTIONS : REQUIRED_OPTIONS
+        options[:adapter] ? required - [:model] : required
       end
 
       def usage_violation(options)
+        settled = options[:adapter] ? ADAPTER_OPTIONS.find { |key| options.key?(key) } : nil
+        return "--#{settled.to_s.tr('_', '-')} cannot be combined with --adapter, which goes on as it was trained" if settled
         return '--eval-split cannot be combined with --eval-dataset' if options.key?(:eval_split) && options.key?(:eval_dataset)
         return if !options.key?(:early_stopping_patience) || options.key?(:eval_dataset) || options.key?(:eval_split)
 
@@ -101,15 +109,16 @@ module RPEFT
       end
 
       def execute(options)
-        return dry_run(options) if options[:dry_run]
+        source = LoRA::Adapter.load(options[:adapter], base_model: options[:model]) if options[:adapter]
+        return dry_run(options, source) if options[:dry_run]
 
-        train_options = {model: options[:model], dataset: options[:dataset],
-                         output_dir: options[:output]}
+        train_options = {dataset: options[:dataset], output_dir: options[:output]}
+        train_options[:model] = options[:model] unless source
         PASSTHROUGH_OPTIONS.each do |key|
           train_options[key] = options[key] if options.key?(key)
         end
 
-        adapter = LoRA.train(**train_options)
+        adapter = source ? source.train(**train_options) : LoRA.train(**train_options)
 
         @out.puts "Adapter saved to #{printable(adapter.path)}"
         training = adapter.metadata['training']
@@ -126,11 +135,16 @@ module RPEFT
         " (epoch #{best}, the lowest; stopped early after epoch #{training['completed_epochs']} of #{training['epochs']})"
       end
 
-      def dry_run(options)
+      def dry_run(options, source)
+        if source
+          raise ConfigurationError, 'the base model of the adapter is unknown; give it as --model' unless source.base_model
+
+          options = options.merge(model: source.base_model)
+        end
         Dataset.validate_split(options[:eval_split])
         unless options.key?(:eval_dataset)
           report = show(check(options[:dataset], options), options)
-          return report&.ok? && splits?(report, options[:eval_split]) ? 0 : 1
+          return report&.ok? && goes_on?(source, report) && splits?(report, options[:eval_split]) ? 0 : 1
         end
 
         # Checked first, as one that cannot be read or has no format is nothing to compare with, which must not cost the
@@ -144,7 +158,15 @@ module RPEFT
         formats = reports.filter_map { |report| report&.format }
         comparable = formats.size < 2 || Dataset.comparable?(*formats)
         @out.puts "Formats:   #{comparable ? 'can' : 'cannot'} be used together" if formats.size == 2
-        comparable && reports.all? { |report| report&.ok? } ? 0 : 1
+        comparable && reports.all? { |report| report&.ok? } && goes_on?(source, reports.first) ? 0 : 1
+      end
+
+      def goes_on?(source, report)
+        source&.refuse_format(report.format)
+        true
+      rescue ConfigurationError => e
+        @out.puts "Adapter:   #{one_line(e.message)}"
+        false
       end
 
       def splits?(report, share)

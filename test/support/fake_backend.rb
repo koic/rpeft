@@ -214,6 +214,10 @@ class FakeBackend
   def effective_config(config)
     effective = config.dup
     lora = (config['lora'] || {}).dup
+    if config['adapter_path']
+      source = JSON.parse(File.read(File.join(config['adapter_path'], 'adapter_config.json')))
+      lora = {'r' => source['r'], 'alpha' => source['lora_alpha'], 'dropout' => source['lora_dropout'], 'target_modules' => source['target_modules']}
+    end
     lora['target_modules'] ||= %w(q_proj v_proj)
     effective['lora'] = lora
     effective

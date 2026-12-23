@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _accumulation, _chat, _checkpointing, _data, _device, _early_stopping, _models, _seed
+from . import _accumulation, _chat, _checkpointing, _continue, _data, _device, _early_stopping, _models, _seed
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -20,6 +20,12 @@ def train_lora(config, on_progress=None):
 
     model = None
     try:
+        source = None
+        if config.get("adapter_path"):
+            source = _continue.read_config(config["adapter_path"])
+            with stage("training"):
+                lora, source_rows = _continue.settings(source, config["base_model"], _lora_config)
+            config = dict(config, lora=lora)
         # Loading draws the weights a checkpoint lacks, such as an output layer it was saved without.
         _seed.settle(_seed.of(config))
         tokenizer, model = _models.load_tokenizer_and_model(
@@ -48,6 +54,9 @@ def train_lora(config, on_progress=None):
 
         with stage("training"):
             token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
+            if source is not None:
+                _continue.check_end_of_turn(token_rows, source_rows, _input_embeddings_name(model))
+                token_rows = source_rows
             checkpointing = config.get("gradient_checkpointing")
             if quantization:
                 from peft import prepare_model_for_kbit_training
@@ -60,7 +69,12 @@ def train_lora(config, on_progress=None):
                 _checkpointing.disable(model)
             # Again, so that LoRA's weights do not depend on what loading drew. The Trainer seeds only after they are drawn.
             _seed.settle(_seed.of(config))
+            # Transformers names the weights of some models otherwise than it did as an adapter was saved.
+            key_mapping = getattr(model, "_checkpoint_conversion_mapping", None)
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
+            if source is not None:
+                _continue.check_orientation(model, source)
+                _continue.load_weights(model, config["adapter_path"], device, key_mapping)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype, quantization)
             accumulation = config.get("gradient_accumulation_steps", 1)
             if accumulation > 1 and not _accumulation.passes_num_items(type(model.get_base_model())):
@@ -198,6 +212,11 @@ def _token_rows(config, tokenizer, model, target_modules):
     return {names[module]: [token] for module in free} or None
 
 
+def _input_embeddings_name(model):
+    embeddings = model.get_input_embeddings()
+    return next(name for name, module in model.named_modules() if module is embeddings)
+
+
 def _lora_targets(name, target_modules):
     # As PEFT matches a list of target modules: the whole name, or its last dotted parts. None leaves the choice
     # to PEFT, whose defaults never include the embeddings or the output layer, and neither does all-linear.
@@ -206,8 +225,23 @@ def _lora_targets(name, target_modules):
     return any(name == target or name.endswith("." + target) for target in target_modules or [])
 
 
+def _lora_config(lora, token_rows=None):
+    from peft import LoraConfig, TaskType
+
+    return LoraConfig(
+        r=lora.get("r", 8),
+        lora_alpha=lora.get("alpha", 16),
+        lora_dropout=lora.get("dropout", 0.05),
+        # None lets PEFT pick per-architecture defaults (e.g. q_proj/v_proj).
+        target_modules=lora.get("target_modules"),
+        trainable_token_indices=token_rows,
+        bias="none",
+        task_type=TaskType.CAUSAL_LM,
+    )
+
+
 def _apply_lora(model, lora, token_rows=None):
-    from peft import LoraConfig, TaskType, get_peft_model
+    from peft import get_peft_model
     from peft.utils import TRANSFORMERS_MODELS_TO_LORA_TARGET_MODULES_MAPPING
 
     model_type = getattr(model.config, "model_type", None)
@@ -218,17 +252,7 @@ def _apply_lora(model, lora, token_rows=None):
             "(--target-modules all-linear in the CLI) to train every linear layer, or the names of those to train" % model_type,
         )
 
-    lora_config = LoraConfig(
-        r=lora.get("r", 8),
-        lora_alpha=lora.get("alpha", 16),
-        lora_dropout=lora.get("dropout", 0.05),
-        # None lets PEFT pick per-architecture defaults (e.g. q_proj/v_proj).
-        target_modules=lora.get("target_modules"),
-        trainable_token_indices=token_rows,
-        bias="none",
-        task_type=TaskType.CAUSAL_LM,
-    )
-    model = get_peft_model(model, lora_config)
+    model = get_peft_model(model, _lora_config(lora, token_rows))
     model.print_trainable_parameters()
 
     target_modules = model.peft_config["default"].target_modules

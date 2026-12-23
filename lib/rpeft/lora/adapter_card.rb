@@ -79,6 +79,7 @@ module RPEFT
           'Alpha' => lora['alpha'],
           'Dropout' => lora['dropout'],
           'Target modules' => Array(lora['target_modules']).map { |name| "`#{name}`" }.join(', '),
+          'Continued from an earlier adapter' => (training['continued'] ? 'yes' : nil),
           'Epochs' => training['epochs'],
           'Batch size' => training['batch_size'],
           'Gradient accumulation steps' => training['gradient_accumulation_steps'],

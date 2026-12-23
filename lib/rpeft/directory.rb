@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'find'
 require 'tmpdir'
 
 module RPEFT
@@ -51,6 +52,32 @@ module RPEFT
 
       FileUtils.mkdir_p(dir)
       dir
+    end
+
+    # Raises when writing into dest could change source: when one holds the other, links in source included, or when dest
+    # has something in it that leads elsewhere. A symbolic link is refused wherever it points, as a file may yet be made
+    # there, and so is any file with another name, whether or not that is in source.
+    def refuse_overlap(source, dest)
+      dest = canonical(dest)
+      # The files of source may be links, as in a download of the Hub's client. A link to a directory could hold further
+      # ones, and one to nothing could lead to a file the run is yet to make, so neither is taken.
+      links = Find.find(canonical(source)).select { |path| File.symlink?(path) }
+      astray = links.find { |path| !File.file?(path) }
+      raise ConfigurationError, "the adapter holds a link that leads to no file: #{astray}" if astray
+
+      [source, *links].each do |path|
+        next unless dest == canonical(path) || inside?(path, dest) || inside?(dest, path)
+
+        raise ConfigurationError, "output_dir #{dest} overlaps #{path}, part of the adapter trained further, which is kept; pick another path"
+      end
+      return unless File.directory?(dest)
+
+      Find.find(dest) do |path|
+        stat = File.lstat(path)
+        next unless stat.symlink? || (stat.file? && stat.nlink > 1)
+
+        raise ConfigurationError, "output_dir holds a link, through which training could change another file: #{path}"
+      end
     end
 
     # Yields a temporary directory in parent and removes it, as Dir.mktmpdir does, but what ended the block, Ctrl-C
