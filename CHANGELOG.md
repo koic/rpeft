@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-24)
+
+An adapter can now be shared on the Hugging Face Hub and used by its id, without a download by hand.
 
 ### Added
 
