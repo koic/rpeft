@@ -18,7 +18,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Text streamed to a block as it is written, and a model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
-- Uploading an adapter or a merged model to the Hugging Face Hub, privately by default, and loading an adapter by its id
+- Uploading an adapter or a merged model to the [Hugging Face Hub](https://huggingface.co/models), privately by default, and loading an adapter by its id
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
 - Per-epoch checkpoints, and resuming
 - Training progress through a block, and its history in the adapter metadata
@@ -614,7 +614,7 @@ model = adapter.merge(output_dir: './ruby-model', license: 'apache-2.0')
 
 A base model given as a local path is left out of the card, as it names nothing on the Hub and would publish a path of your machine.
 
-`push_to_hub` uploads an adapter or a merged model to a repository, creating it if needed, and returns its URL:
+`push_to_hub` uploads an adapter or a merged model to a repository on the [Hugging Face Hub](https://huggingface.co/docs/hub/index), creating it if needed, and returns its URL:
 
 ```ruby
 adapter.push_to_hub('your-name/ruby-lora')                 # private
