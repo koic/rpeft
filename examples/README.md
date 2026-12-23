@@ -79,29 +79,34 @@ Training and the evaluation take about 30 seconds on an M4 Max. This is the outp
 ```text
 Answers to 10 questions the training did not see (higher is better):
                                          base model    adapter
-Exactly the expected answer                    0/10       4/10
-Calls the expected method, such as .min        1/10       9/10
+Exactly the expected answer                    0/10       3/10
+Is valid Ruby                                  0/10      10/10
+Names the expected method, such as .min        1/10       9/10
 
 --- How do I find the minimum value in an array? ---
 Expected:   [3, 1, 2].min
             # => 1
 Base model: To find the minimum value in an array, you can use the following code: ...
-Adapter:    [-3, 4, 1, 2, 9].min
+Adapter:    [-3, 4, 1, 3].min
             # => 1
 ```
 
 The base model starts every answer with an explanation, most often for Python or JavaScript, and runs to the token limit, while the adapter answers each question with a line of Ruby and its result.
 The first score passes only the expected snippet itself, so the adapter fails most questions on the example values it chose, such as `'hello'.reverse` for `'ruby'.reverse`.
-The second score therefore comes from a `scorer:` that passes an answer calling the method the expected one calls; the one question the adapter still failed
-in this run it answered with `[1, 2].reject(&:nil?)` rather than `compact`, a right answer the scorer does not know. Choosing what counts as right is part of evaluating a task.
-The value after `# =>` is the model's guess, as the minimum above shows: it learned the shape of the answers, not to run Ruby.
+The second asks Ruby's own parser, [Prism](https://github.com/ruby/prism), whether an answer is Ruby at all, and needs no expected answer for it. An answer cut off at the token limit does not count, as it never ended.
+Prism comes with Ruby 3.3 and later; with an older Ruby and without the gem, the script leaves this score out.
+The third comes from a `scorer:` that passes an answer naming the method the expected one calls. The one question the adapter still failed in this run, how to check if a number is odd, it answered with `3.even?`:
+valid Ruby, and wrong. No score tells everything, so choosing what counts as right is part of evaluating a task.
+
+The value after `# =>` is the model's guess, as the minimum above shows: it learned the shape of the answers, not to run Ruby. The script does not run the answers either.
+Code a model wrote can do anything, so run it only where it can do no harm.
 
 The adapter is saved as `ruby-instruction-lora/`, which `rpeft evaluate` scores from the command line by exact match:
 
 ```console
 $ bundle exec rpeft evaluate --adapter examples/ruby-instruction-lora --dataset examples/ruby_test.jsonl --max-new-tokens 64
 Base model: 0/10 (0%), 10 cut off by --max-new-tokens 64
-Adapter:    4/10 (40%)
+Adapter:    3/10 (30%)
 ```
 
 The adapter of `train_and_merge.rb` cannot be evaluated: it is trained on `ruby_answers.jsonl` as text records, which do not set an answer apart from its question.
