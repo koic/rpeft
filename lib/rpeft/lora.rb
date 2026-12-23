@@ -16,6 +16,13 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size gradient_accumulation_steps max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
+    # Those of train, for a trial of a search, which gives only some; see Search.
+    DEFAULTS = {
+      rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false,
+      quantization: nil, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1,
+      gradient_checkpointing: nil, seed: 42
+    }.freeze
+    private_constant :DEFAULTS
     # What NumPy takes, which Transformers seeds along with PyTorch.
     SEEDS = (0...(2**32))
     # PEFT's shorthand for every linear layer but the output layer.
@@ -48,6 +55,53 @@ module RPEFT
         run(Arguments.model(model, 'model'), dataset, eval_dataset, output_dir, device, options, on_progress)
       end
 
+      # Trains once for every combination of the values in grid: and returns a Search, whose adapter is that of the lowest
+      # validation loss, so eval_dataset: or eval_split: is required. grid: is a Hash of options to Arrays of values, such as
+      # {rank: [8, 16], learning_rate: [1e-4, 2e-4]}; the other options are those of train, the same in every trial.
+      # The best adapter so far is at output_dir:, which must be new or empty, also when the search is interrupted.
+      # A trial that fails to train is recorded and the search goes on. A block is called with each Search::Trial.
+      def search(model:, dataset:, grid:, eval_dataset: nil, eval_split: nil, output_dir: nil, **options, &on_trial)
+        unknown = options.keys - Search::OPTIONS
+        raise ArgumentError, "unknown keyword#{'s' if unknown.size > 1}: #{unknown.map(&:inspect).join(', ')}" unless unknown.empty?
+
+        Search.new(
+          model: Arguments.model(model, 'model'), dataset: dataset, eval_dataset: eval_dataset, output_dir: output_dir && Arguments.path(output_dir, 'output_dir'),
+          grid: grid, options: options.merge(eval_split: eval_split), on_trial: on_trial
+        ).run
+      end
+
+      # @api private
+      def validate_search(grid, options, eval_dataset)
+        unless grid.is_a?(Hash) && !grid.empty? && grid.values.all? { |values| values.is_a?(Array) && !values.empty? && values.uniq.size == values.size }
+          raise ConfigurationError, "grid must be a Hash of options to Arrays of different values, such as {rank: [8, 16]}, got #{grid.inspect}"
+        end
+
+        refused = grid.keys - Search::GRID_OPTIONS
+        unless refused.empty?
+          raise ConfigurationError, "grid takes #{Search::GRID_OPTIONS.join(', ')}, by which validation losses can be compared, not #{refused.map(&:inspect).join(', ')}"
+        end
+
+        twice = grid.keys & options.keys
+        raise ConfigurationError, "#{twice.first} is given both in grid: and on its own" unless twice.empty?
+        raise ConfigurationError, 'a search compares validation losses, so it requires an eval_dataset: or eval_split:' unless eval_dataset || options[:eval_split]
+
+        validate_eval_split(options[:eval_split], eval_dataset)
+        validate_early_stopping(options[:early_stopping_patience], true, false)
+        Device.validate(options.fetch(:device, :auto))
+      end
+
+      # @api private
+      def validate_trial(options)
+        validate_options(trial_options(options))
+      end
+
+      # @api private
+      #
+      # Trains as train does, but for failures: they hold nothing of Python's, which would keep the model in memory.
+      def run_trial(model, dataset, eval_dataset, output_dir, options)
+        run(model, dataset, eval_dataset, output_dir, options.fetch(:device, :auto), trial_options(options), nil, detached: true)
+      end
+
       # @api private
       #
       # Goes on training source, an Adapter, whose own files settle the options about the adapter itself; see Adapter#train.
@@ -73,7 +127,13 @@ module RPEFT
 
       private
 
-      def run(model, dataset, eval_dataset, output_dir, device, options, on_progress, source = nil)
+      def trial_options(options)
+        merged = DEFAULTS.merge(options.except(:device))
+        merged[:target_modules] = ALL_LINEAR if all_linear?(merged[:target_modules])
+        merged
+      end
+
+      def run(model, dataset, eval_dataset, output_dir, device, options, on_progress, source = nil, detached: false)
         output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
         validate_options(options)
         validate_resume(options[:resume], output_dir)
@@ -89,7 +149,7 @@ module RPEFT
         options[:eval_dataset] = evaluation_dataset
         options[:dataset_format] = training_dataset.format.to_s
         payload = request_payload(model, training_dataset, adapter_dir, resolved_device, options, source)
-        result = run_backend(payload, on_progress)
+        result = run_backend(payload, on_progress, detached)
 
         adapter = build_adapter(
           adapter_dir: adapter_dir,
@@ -111,8 +171,8 @@ module RPEFT
 
       # The backend is given a block even when the caller gave none: an exception raised while the block runs ends the run,
       # and Interrupt is such an exception, so Ctrl-C then ends a run at the next logged step rather than after the last one.
-      def run_backend(payload, on_progress)
-        RPEFT.backend.train_lora(payload) do |entry|
+      def run_backend(payload, on_progress, detached)
+        RPEFT.backend.train_lora(payload, **(detached ? {detached: true} : {})) do |entry|
           on_progress&.call(Progress.new(entry))
         end
       end
@@ -131,8 +191,9 @@ module RPEFT
           next unless options.key?(key)
 
           value = options[key]
-          if !value.is_a?(Numeric) || !value.positive?
-            raise ConfigurationError, "#{key} must be a positive number, got #{value.inspect}"
+          # Others, such as a Rational, reach Python as text, and an infinite one not at all.
+          unless [Integer, Float].any? { |type| value.is_a?(type) } && value.positive? && value.finite?
+            raise ConfigurationError, "#{key} must be a positive number, a finite Integer or Float, got #{value.inspect}"
           end
         end
         validate_dropout(options[:dropout]) if options.key?(:dropout)
@@ -158,9 +219,9 @@ module RPEFT
       end
 
       def validate_dropout(dropout)
-        return if dropout.is_a?(Numeric) && dropout >= 0 && dropout < 1
+        return if [Integer, Float].any? { |type| dropout.is_a?(type) } && dropout >= 0 && dropout < 1
 
-        raise ConfigurationError, "dropout must be a number within 0.0...1.0, got #{dropout.inspect}"
+        raise ConfigurationError, "dropout must be an Integer or Float within 0.0...1.0, got #{dropout.inspect}"
       end
 
       def validate_target_modules(target_modules)

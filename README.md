@@ -11,6 +11,7 @@ It is an independent project, not affiliated with Hugging Face.
 
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
 - Early stopping at the epoch with the lowest validation loss, measured on a share of the dataset held out for it
+- A search of the options that keeps the adapter with the lowest validation loss
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
 - Training an adapter further on more examples, such as one from the Hugging Face Hub
 - The same adapter again from the same seed, so that options can be compared
@@ -428,6 +429,36 @@ It is 42 unless given. Another device or library version gives other numbers, an
 
 `eval_split:` holds out the same examples whatever the seed, so the validation losses of such runs can be compared. A run resumed from a checkpoint takes the same `seed:`
 as the one interrupted, and another is refused.
+
+### Searching the options
+
+`RPEFT::LoRA.search` trains once for every combination of the values in `grid:` and keeps the adapter with the lowest validation loss.
+Try [stopping at the best epoch](#stopping-at-the-best-epoch) first, which takes a single run, and search when the answers still fall short:
+
+```ruby
+search = RPEFT::LoRA.search(
+  model: 'Qwen/Qwen2.5-Coder-0.5B', dataset: 'train.jsonl', eval_split: 0.1,
+  grid: {learning_rate: [1e-4, 2e-4, 5e-4, 1e-3]},
+  epochs: 10, early_stopping_patience: 2, output_dir: './best-lora'
+) { |trial|
+  puts "#{trial.options} #{trial.eval_loss}"
+}
+
+search.best.options # => {learning_rate: 0.001}
+search.adapter      # => the adapter at ./best-lora
+```
+
+That is four runs of training, and every further option multiplies them. Begin with `learning_rate:`: on the small datasets we tried, it made the difference where there was one,
+and `rank:` hardly any. Every trial starts from the same `seed:` and is measured on the same held-out examples, so the trials differ by their options alone.
+
+- `grid:` takes `rank:`, `alpha:`, `dropout:`, `target_modules:`, `learning_rate:`, and `epochs:`. The other options are those of `RPEFT::LoRA.train`, the same for every trial. Options such as `max_length:` or `batch_size:`, which can change what the loss
+  is measured on, cannot be searched, as the losses could not be compared.
+- `search.trials` holds every trial with its `options`, `eval_loss`, and `metadata`. One that fails, by running out of memory for example, has an `error` instead, and the search goes on.
+- `output_dir:` must be new or empty. Whenever a trial is the best so far, its adapter replaces the whole directory, so Ctrl-C leaves the best one found, and nothing else put there is kept. Use the adapter once the search is over.
+- A search may find nothing better than a single run does, when the options already suit the dataset. It is a Ruby API alone, with no command in the CLI.
+- The lowest loss is a little too good, as it was picked for being the lowest: measure the winner on examples of its own, with [`#evaluate`](#evaluation) for instance. A small lead may be chance, which another `seed:` shows.
+
+To pick by a `scorer:` instead, write the loop yourself: train with each value, `#evaluate` each adapter on the same examples, and keep the one with the highest `fine_tuned_score`.
 
 ### Training with less memory
 

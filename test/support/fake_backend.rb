@@ -42,7 +42,7 @@ class FakeBackend
     {'step' => 4, 'epoch' => 1.0, 'eval_loss' => 2.75}
   ].freeze
 
-  def train_lora(config)
+  def train_lora(config, detached: false) # rubocop:disable Lint/UnusedMethodArgument
     [config['dataset_path'], config['eval_dataset_path']].compact.each do |path|
       @datasets[path] = File.readlines(path) if File.file?(path)
     end

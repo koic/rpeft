@@ -56,8 +56,11 @@ def close_model(config):
     return {}
 
 
-def returning_errors(function, config_json, dumps):
-    """function's result as JSON, or its failure as {"error": ...}, with what either kept in memory given back."""
+def returning_errors(function, config_json, dumps, collect=False):
+    """function's result as JSON, or its failure as {"error": ...}, with what either kept in memory given back.
+
+    collect is for a function that can leave reference cycles behind when it succeeds, as training does with callbacks.
+    """
     error = None
     result = None
     try:
@@ -67,7 +70,7 @@ def returning_errors(function, config_json, dumps):
 
     # Only now that the exception is gone does nothing refer to the failed call's tensors; inside the handler its
     # traceback still would, and emptying the cache would free nothing.
-    if error is not None:
+    if error is not None or collect:
         gc.collect()
     try:
         _empty_caches()

@@ -503,7 +503,7 @@ class TestLoRATrain < RPEFTTest
 
   def test_records_the_examples_the_backend_skipped
     response = FakeBackend.new.train_lora(
-      'output_dir' => 'x', 'base_model' => 'fake/model', 'device' => 'cpu'
+      {'output_dir' => 'x', 'base_model' => 'fake/model', 'device' => 'cpu'}
     ).merge('skipped_examples' => 3, 'eval_skipped_examples' => 1)
     RPEFT.backend = FakeBackend.new(responses: {train_lora: response})
 

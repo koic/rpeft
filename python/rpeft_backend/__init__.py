@@ -66,6 +66,17 @@ def train_lora(config_json, on_progress=None):
     return _dumps(_training.train_lora(json.loads(config_json), on_progress))
 
 
+def train_lora_detached(config_json, on_progress=None):
+    """train_lora for one of several runs: failures are data, and what the run held is free once it returns."""
+    from . import _loaded, _training, _versions
+
+    def train_checked(config):
+        _versions.require_minimums()
+        return _training.train_lora(config, on_progress)
+
+    return _loaded.returning_errors(train_checked, config_json, _dumps, collect=True)
+
+
 def merge_lora(config_json):
     from . import _merge, _versions
 

@@ -137,6 +137,15 @@ module RPEFT
       @path = @format == :instruction ? normalize(source_path) : source_path
     end
 
+    # @api private
+    #
+    # The same dataset over a copy of the file the backend reads, which is not normalized again.
+    def copy_to(dir)
+      copied = File.join(dir, File.basename(path))
+      FileUtils.cp(path, copied)
+      dup.relocated(copied)
+    end
+
     # Removes the temporary copies this dataset wrote for the backend. The source file is left alone.
     def discard
       @temporary_dirs.each do |dir|
@@ -153,6 +162,15 @@ module RPEFT
 
     def messages?
       format == :messages
+    end
+
+    protected
+
+    # Whoever made the copy removes it.
+    def relocated(path)
+      @path = path
+      @temporary_dirs = []
+      self
     end
 
     private

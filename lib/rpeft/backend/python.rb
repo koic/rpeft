@@ -73,10 +73,15 @@ module RPEFT
       # from here once Python is back: PyCall drops an exception raised while Python is calling into Ruby,
       # and the training would carry on as if nothing had happened. That includes Interrupt, which Ruby raises
       # wherever its code happens to be running, so the rescue covers everything Python calls, not the block alone.
-      def train_lora(config, &on_progress)
+      #
+      # detached: has failures carry text alone, and nothing of the run left in memory; see _loaded.returning_errors.
+      def train_lora(config, detached: false, &on_progress)
         return call(:train_lora, config, default_error: TrainingError) unless on_progress
 
-        call_back(:train_lora, config, on_progress, default_error: TrainingError, block: 'the progress block', run: 'a run')
+        call_back(
+          detached ? :train_lora_detached : :train_lora, config, on_progress,
+          default_error: TrainingError, block: 'the progress block', run: 'a run', through: detached ? :call_returning_errors : :call
+        )
       end
 
       def evaluate(config, &on_example)
@@ -202,6 +207,11 @@ module RPEFT
           require_interpreter_owner
         end
 
+        call_returning_errors(name, config, *extra, default_error: default_error)
+      end
+
+      # For what returns its failures as data, but can be called from any thread.
+      def call_returning_errors(name, config, *extra, default_error:)
         result = call(name, config, *extra, default_error: default_error)
         return result unless result['error']
 

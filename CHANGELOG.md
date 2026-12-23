@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `RPEFT::LoRA.search` trains with every combination of the values given for some options and keeps the adapter with the lowest validation loss
+
+### Changed
+
+- `alpha:`, `dropout:`, and `learning_rate:` that are infinite or neither an Integer nor a Float raise `RPEFT::ConfigurationError`. They failed later, some once the model had loaded
+
 ## 0.16.0 (2026-12-26)
 
 An adapter can now be trained further, on more examples, without starting over from its base model. A run of training can also be repeated from its seed.
