@@ -648,9 +648,14 @@ and see `adapter.base_model` before using it, or choose the base model with `bas
 
 ### Environment check
 
+`RPEFT.check` and `rpeft doctor` tell whether RPEFT can run here: the Python it found, the packages it needs and their versions, and the devices it can train on.
+Run one after installing, and first when something fails to load:
+
 ```ruby
 RPEFT.check # => a Hash describing Python, packages, and devices
 ```
+
+The command prints the same as a report:
 
 ```console
 $ rpeft doctor
@@ -670,6 +675,7 @@ Status:       OK
 ```
 
 The bitsandbytes line, for training in 4-bit, the llama.cpp lines, for GGUF export, and the Ollama line are optional and never affect the status.
+`rpeft doctor` exits with 1 when the status is not OK, so a script can rely on it.
 
 ### Errors
 
