@@ -11,6 +11,7 @@ module RPEFT
       REQUIRED_OPTIONS = %i(model dataset output).freeze
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
+      WARNING_NAMES = {'leak' => 'leaked', 'conflict' => 'conflicting', 'duplicate' => 'repeated'}.freeze
 
       private
 
@@ -75,7 +76,7 @@ module RPEFT
                'auto, cuda, mps, or cpu (default: auto)') do |v|
             options[:device] = v.to_sym
           end
-          o.on('--dry-run', "Check the dataset as training would read it, with the model's tokenizer alone, and train nothing") do
+          o.on('--dry-run', 'Check the dataset as training would read it, also for repeated and conflicting examples, and train nothing') do
             options[:dry_run] = true
           end
         end
@@ -125,13 +126,17 @@ module RPEFT
       def dry_run(options)
         Dataset.validate_split(options[:eval_split])
         unless options.key?(:eval_dataset)
-          report = check(options[:dataset], options)
+          report = show(check(options[:dataset], options), options)
           return report&.ok? && splits?(report, options[:eval_split]) ? 0 : 1
         end
 
-        reports = options.values_at(:dataset, :eval_dataset).map { |path|
-          @out.puts "Dataset:   #{one_line(path)}"
-          check(path, options).tap { @out.puts }
+        # Checked first, as one that cannot be read or has no format is nothing to compare with, which must not cost the
+        # training dataset its report.
+        evaluation = check(options[:eval_dataset], options)
+        training = check(options[:dataset], options, eval_dataset: evaluation.is_a?(DatasetCheck) && evaluation.format ? options[:eval_dataset] : nil)
+        reports = {dataset: training, eval_dataset: evaluation}.map { |key, result|
+          @out.puts "Dataset:   #{one_line(options[key])}"
+          show(result, options).tap { @out.puts }
         }
         formats = reports.filter_map { |report| report&.format }
         comparable = formats.size < 2 || Dataset.comparable?(*formats)
@@ -147,26 +152,49 @@ module RPEFT
         trained.positive?
       end
 
-      # Prints the report on one dataset and returns it, or nil when the file cannot be read at all.
-      def check(path, options)
-        max_length = options.fetch(:max_length, 512)
-        report = LoRA.check_dataset(
-          model: options[:model], dataset: path, max_length: max_length, train_on_prompt: options.fetch(:train_on_prompt, false)
+      # The report on one dataset, or the DatasetError of a file that cannot be read at all.
+      def check(path, options, eval_dataset: nil)
+        LoRA.check_dataset(
+          model: options[:model], dataset: path, eval_dataset: eval_dataset, max_length: options.fetch(:max_length, 512),
+          train_on_prompt: options.fetch(:train_on_prompt, false)
         )
+      rescue DatasetError => e
+        e
+      end
+
+      # Prints what check gave, and returns the report if it is one.
+      def show(report, options)
+        if report.is_a?(DatasetError)
+          # The message may hold the file's name, and another file may still have to be shown.
+          @err.puts "rpeft: #{one_line(report.message)}"
+          return
+        end
 
         @out.puts "Format:    #{report.format ? "#{report.format}, #{count(report.examples, 'example')}" : 'unknown'}"
         tokens = report.tokens
-        @out.puts "Tokens:    min #{tokens[:min]}, median #{tokens[:median]}, max #{tokens[:max]} (max_length #{max_length})" if tokens
+        @out.puts "Tokens:    min #{tokens[:min]}, median #{tokens[:median]}, max #{tokens[:max]} (max_length #{options.fetch(:max_length, 512)})" if tokens
         @out.puts "Skipped:   #{findings(report.skipped, report.skipped_count, 'example', 'with no answer left within max_length')}"
+        show_warnings(report)
         @out.puts "Errors:    #{findings(report.errors, report.error_count, 'error', 'that would stop training')}"
-        report.errors.each do |error|
-          @out.puts "  #{[error.location, one_line(error.message)].compact.join(': ')}"
-        end
+        list(report.errors)
         report
-      rescue DatasetError => e
-        # The message may hold the file's name, and another file may still have to be checked.
-        @err.puts "rpeft: #{one_line(e.message)}"
-        nil
+      end
+
+      def show_warnings(report)
+        return @out.puts('Warnings:  none') if report.warning_count.zero?
+
+        counts = report.warning_counts.reject { |_kind, count| count.zero? }
+        summary = counts.map { |kind, count| "#{count} #{WARNING_NAMES.fetch(kind)}" }.join(', ')
+        @out.puts "Warnings:  #{summary}, which training would not stop at"
+        counts.each do |kind, count|
+          listed = report.warnings.select { |warning| warning.kind == kind }
+          list(listed)
+          @out.puts "  and #{count - listed.size} more #{WARNING_NAMES.fetch(kind)}" if count > listed.size
+        end
+      end
+
+      def list(found)
+        found.each { |finding| @out.puts "  #{[finding.location, one_line(finding.message)].compact.join(': ')}" }
       end
 
       def findings(listed, total, noun, reason)

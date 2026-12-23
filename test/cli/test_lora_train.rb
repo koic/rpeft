@@ -139,6 +139,7 @@ class TestCLILoRATrain < RPEFTTest
       Format:    text, 1 example
       Tokens:    min 10, median 20, max 30 (max_length 64)
       Skipped:   none
+      Warnings:  none
       Errors:    none
     OUT
     assert_equal([:check_dataset], @backend.calls.map(&:first))
@@ -159,6 +160,7 @@ class TestCLILoRATrain < RPEFTTest
     assert_equal <<~'OUT', out
       Format:    text, 3 examples
       Skipped:   1 example with no answer left within max_length: line 2
+      Warnings:  none
       Errors:    1 error that would stop training: line 1
         line 1: could not\nbe \x1B[2Jread
     OUT
@@ -173,6 +175,7 @@ class TestCLILoRATrain < RPEFTTest
     assert_equal <<~OUT, out
       Format:    unknown
       Skipped:   none
+      Warnings:  none
       Errors:    1 error that would stop training: line 1
         line 1: is not valid JSON, so the format cannot be told
     OUT
@@ -281,6 +284,42 @@ class TestCLILoRATrain < RPEFTTest
 
     assert_equal 1, status
     assert_equal 'Formats:   cannot be used together', out.lines.last.chomp
+  end
+
+  def test_dry_run_lists_warnings_and_still_exits_with_zero
+    listed = [{'line' => 30, 'record' => 30, 'kind' => 'conflict', 'other' => {'line' => 1, 'record' => 1}}] +
+             Array.new(20) { |index| {'line' => index + 2, 'record' => index + 2, 'kind' => 'duplicate', 'other' => {'line' => 1, 'record' => 1}} }
+    RPEFT.backend = FakeBackend.new(responses: {check_dataset: {
+                                      'records' => 23, 'kept' => 23, 'tokens' => nil, 'errors' => [], 'error_count' => 0, 'skipped' => [], 'skipped_count' => 0,
+                                      'warnings' => listed, 'warning_counts' => {'leak' => 0, 'conflict' => 1, 'duplicate' => 22}
+                                    }})
+
+    status, out, = run_cli(['lora', 'train', '--dry-run', '--model', 'fake/model', '--dataset', @dataset])
+
+    assert_equal 0, status
+    assert_includes out, "Warnings:  1 conflicting, 22 repeated, which training would not stop at\n  line 30: has the same prompt as line 1 and another answer\n  line 2: is the same example as line 1\n"
+    assert_includes out, "  line 21: is the same example as line 1\n  and 2 more repeated\nErrors:    none\n"
+  end
+
+  def test_dry_run_compares_the_dataset_with_the_eval_dataset
+    validation = File.join(@workdir, 'validation.jsonl')
+    File.write(validation, %({"text":"other"}\n))
+    dry_run(@dataset, validation)
+    evaluation, training = @backend.calls.map(&:last)
+
+    assert_equal [validation, nil], evaluation.values_at('dataset_path', 'eval_dataset_path')
+    assert_equal [@dataset, validation], training.values_at('dataset_path', 'eval_dataset_path')
+  end
+
+  def test_dry_run_checks_the_dataset_alone_beside_an_eval_dataset_without_a_format
+    validation = File.join(@workdir, 'validation.jsonl')
+    File.write(validation, "not json\n")
+
+    status, out, err = dry_run(@dataset, validation)
+
+    assert_equal [1, ''], [status, err]
+    assert_equal ["Dataset:   #{@dataset}", 'Format:    text, 1 example', "Dataset:   #{validation}", 'Format:    unknown'], out.lines(chomp: true).grep(/\A(Dataset|Format):/)
+    assert_nil @backend.calls.last.last['eval_dataset_path']
   end
 
   def test_dry_run_goes_on_past_a_file_it_cannot_read_and_keeps_its_name_on_one_line

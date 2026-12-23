@@ -145,13 +145,16 @@ class FakeBackend
   end
 
   def check_dataset(config)
-    @datasets[config['dataset_path']] = File.readlines(config['dataset_path']) if File.file?(config['dataset_path'].to_s)
+    config.values_at('dataset_path', 'eval_dataset_path').compact.each do |path|
+      @datasets[path] = File.readlines(path) if File.file?(path)
+    end
     record(:check_dataset, config)
-    @responses.fetch(:check_dataset) do
+    result = @responses.fetch(:check_dataset) {
       records = File.file?(config['dataset_path'].to_s) ? File.readlines(config['dataset_path']).count { |line| !line.strip.empty? } : 0
       {'records' => records, 'kept' => records, 'tokens' => {'min' => 10, 'median' => 20, 'max' => 30},
        'errors' => [], 'error_count' => 0, 'skipped' => [], 'skipped_count' => 0}
-    end
+    }
+    {'warnings' => [], 'warning_counts' => {}}.merge(result)
   end
 
   def chat_format(config)

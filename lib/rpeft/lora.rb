@@ -75,9 +75,10 @@ module RPEFT
       end
 
       # Reads the dataset as train would with these options, with the base model's tokenizer alone, and returns
-      # a DatasetCheck: the records that would stop training, those it would skip, and the lengths of the examples.
+      # a DatasetCheck: the records that would stop training, those it would skip, those that repeat or contradict others,
+      # and the lengths of the examples. eval_dataset: is only compared with, for examples that are in both.
       # Nothing is trained and the model's weights are not loaded.
-      def check_dataset(model:, dataset:, max_length: 512, train_on_prompt: false)
+      def check_dataset(model:, dataset:, eval_dataset: nil, max_length: 512, train_on_prompt: false)
         model = Arguments.model(model, 'model')
         if !max_length.is_a?(Integer) || !max_length.positive?
           raise ConfigurationError, "max_length must be a positive Integer, got #{max_length.inspect}"
@@ -85,7 +86,7 @@ module RPEFT
 
         validate_train_on_prompt(train_on_prompt)
 
-        DatasetCheck.run(model: model, dataset: dataset, max_length: max_length, train_on_prompt: train_on_prompt)
+        DatasetCheck.run(model: model, dataset: dataset, eval_dataset: eval_dataset, max_length: max_length, train_on_prompt: train_on_prompt)
       end
 
       private

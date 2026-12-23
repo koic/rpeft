@@ -1,7 +1,7 @@
 import json
 import statistics
 
-from . import _data, _models
+from . import _compare, _data, _models
 from ._errors import stage
 
 # How many findings of each kind are listed; the rest are only counted.
@@ -19,58 +19,86 @@ def check_dataset(config):
         tokenizer = _models.load_tokenizer(config["model"], trust_remote_code=config.get("trust_remote_code", False))
 
     with stage("dataset"):
-        dataset_format = config["dataset_format"]
-        train_on_prompt = config.get("train_on_prompt", False)
-        fields = _data.fields_for(dataset_format, config.get("text_field", "text"))
-        add_special_tokens, eos, content_length = _data.encoding_rules(tokenizer, dataset_format, config["max_length"])
+        # Read first and only to be compared with; what is wrong with it is for a check of its own to tell.
+        evaluation = None
+        if config.get("eval_dataset_path"):
+            evaluation = _compare.Examples()
+            _read(tokenizer, config, config["eval_dataset_path"], evaluation)
+        return _read(tokenizer, config, config["dataset_path"], _compare.Examples(evaluation)).to_dict()
 
-        report = Report()
-        # Each line is decoded on its own, so that one not in UTF-8 is reported rather than ending the check. The lines
-        # are split where training's text-mode reading splits them, so that the line numbers agree.
-        with open(config["dataset_path"], "rb") as source:
-            lines = source.read().splitlines()
-        for line_number, raw in enumerate(lines, 1):
+
+def _read(tokenizer, config, path, seen):
+    """The Report on the dataset at path, each example training would keep added to seen."""
+    dataset_format = config["dataset_format"]
+    train_on_prompt = config.get("train_on_prompt", False)
+    fields = _data.fields_for(dataset_format, config.get("text_field", "text"))
+    add_special_tokens, eos, content_length = _data.encoding_rules(tokenizer, dataset_format, config["max_length"])
+
+    def encode(record, train_on_prompt):
+        segments = _data.record_segments(tokenizer, record, dataset_format, fields, train_on_prompt)
+        return segments, _data.encode_example(tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos)
+
+    def last_turn(record, example):
+        # With the prompt trained on, the labels do not show where the answer begins, so it is masked for this. What
+        # is rendered then may differ, by the time for one, and so says nothing about the example.
+        if train_on_prompt:
             try:
-                line = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                line = None
-            # Blank as training's str.strip judges it, which a line not in UTF-8 never is.
-            if line is not None and not line.strip():
-                continue
-            report.records += 1
-            position = {"line": line_number, "record": report.records}
+                masked = encode(record, False)[1]
+            except Exception:
+                return None
+            if masked is None or masked["input_ids"] != example["input_ids"]:
+                return None
+            example = masked
+        return _compare.last_turn(example)
 
-            problem = None
-            record = None
-            if line is None:
-                problem = ("encoding", "is not valid UTF-8")
-            else:
-                try:
-                    record = json.loads(line)
-                except RecursionError:
-                    problem = ("json", "is nested too deeply to be read")
-                except ValueError:
-                    problem = ("json", "is not valid JSON")
-            if problem is None:
-                try:
-                    segments = _data.record_segments(tokenizer, record, dataset_format, fields, train_on_prompt)
-                    example = _data.encode_example(
-                        tokenizer, segments, add_special_tokens, content_length, train_on_prompt, eos
-                    )
-                    length = _untruncated_length(tokenizer, segments, add_special_tokens, eos)
-                except Exception as error:
-                    problem = _classify(error, record, fields)
+    report = Report()
+    # Each line is decoded on its own, so that one not in UTF-8 is reported rather than ending the check. The lines
+    # are split where training's text-mode reading splits them, so that the line numbers agree.
+    with open(path, "rb") as source:
+        lines = source.read().splitlines()
+    for line_number, raw in enumerate(lines, 1):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            line = None
+        # Blank as training's str.strip judges it, which a line not in UTF-8 never is.
+        if line is not None and not line.strip():
+            continue
+        report.records += 1
+        position = {"line": line_number, "record": report.records}
 
-            if problem is not None:
-                report.add("errors", position, *problem)
-            elif example is None:
-                report.lengths.append(length)
-                report.add("skipped", position)
-            else:
-                report.lengths.append(length)
-                report.kept += 1
+        problem = None
+        record = None
+        if line is None:
+            problem = ("encoding", "is not valid UTF-8")
+        else:
+            try:
+                record = json.loads(line)
+            except RecursionError:
+                problem = ("json", "is nested too deeply to be read")
+            except ValueError:
+                problem = ("json", "is not valid JSON")
+        if problem is None:
+            try:
+                segments, example = encode(record, train_on_prompt)
+                length = _untruncated_length(tokenizer, segments, add_special_tokens, eos)
+            except Exception as error:
+                problem = _classify(error, record, fields)
 
-        return report.to_dict()
+        if problem is not None:
+            report.add("errors", position, *problem)
+        elif example is None:
+            report.lengths.append(length)
+            report.add("skipped", position)
+        else:
+            report.lengths.append(length)
+            report.kept += 1
+            complete = length <= config["max_length"]
+            warning = seen.add(example, last_turn(record, example) if complete else None, position, complete)
+            if warning is not None:
+                report.warn(position, *warning)
+
+    return report
 
 
 class Report:
@@ -80,6 +108,9 @@ class Report:
         self.lengths = []
         self.findings = {"errors": [], "skipped": []}
         self.counts = {"errors": 0, "skipped": 0}
+        # Listed and counted by kind, the gravest first, so that many repeated examples do not hide a leaked one.
+        self.warnings = {"leak": [], "conflict": [], "duplicate": []}
+        self.warning_counts = dict.fromkeys(self.warnings, 0)
 
     def add(self, category, position, kind=None, message=None):
         self.counts[category] += 1
@@ -88,6 +119,12 @@ class Report:
             if kind is not None:
                 finding.update(kind=kind, message=message)
             self.findings[category].append(finding)
+
+    def warn(self, position, kind, other):
+        group = "leak" if kind == "leaked_prompt" else kind
+        self.warning_counts[group] += 1
+        if len(self.warnings[group]) < LIMIT:
+            self.warnings[group].append(dict(position, kind=kind, other=other))
 
     def to_dict(self):
         tokens = None
@@ -105,6 +142,8 @@ class Report:
             "error_count": self.counts["errors"],
             "skipped": self.findings["skipped"],
             "skipped_count": self.counts["skipped"],
+            "warnings": [finding for group in self.warnings.values() for finding in group],
+            "warning_counts": self.warning_counts,
         }
 
 

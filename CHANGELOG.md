@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `RPEFT::LoRA.check_dataset` and `rpeft lora train --dry-run` warn of examples that repeat another, that answer the same prompt otherwise, and,
+  with `eval_dataset:` (`--eval-dataset`), that are in the evaluation dataset as well
+
 ### Changed
 
 - A base model saved quantized other than in 4-bit NF4 is refused before training with `RPEFT::TrainingError`, a merge onto a base model saved quantized

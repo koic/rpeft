@@ -6,15 +6,16 @@ require 'tmpdir'
 
 module RPEFT
   # What training's preprocessing would do with a dataset, found with the tokenizer alone: the records that would stop
-  # training (errors), those it would drop (skipped), and the lengths of the rest. Returned by LoRA.check_dataset.
+  # training (errors), those it would drop (skipped), those it would train on though they are likely a mistake (warnings),
+  # and the lengths of all it can read. Returned by LoRA.check_dataset.
   #
   # ok? means the dataset passes the preprocessing training runs on it, not that training succeeds: the model, its
-  # memory, and the device are not checked.
+  # memory, and the device are not checked. Warnings leave it true.
   class DatasetCheck
     # Where a finding is, as a line of the dataset file or, for records given as a Ruby Enumerable or a Dataset object,
     # as the record's number; neither for one about the whole dataset. message is written by RPEFT, never taken
-    # from the dataset or from an exception.
-    Finding = Struct.new(:line, :record, :kind, :message, keyword_init: true) do
+    # from the dataset or from an exception. related is the location of the other record a warning is about.
+    Finding = Struct.new(:line, :record, :kind, :message, :related, keyword_init: true) do
       def location
         return "line #{line}" if line
 
@@ -22,12 +23,23 @@ module RPEFT
       end
     end
 
-    # How many findings of each kind are listed; the rest are only counted.
+    # How many errors, skipped records, and warnings of each kind are listed; the rest are only counted.
     LIMIT = 20
 
-    attr_reader :format, :examples, :kept, :tokens, :errors, :error_count, :skipped, :skipped_count
+    # A warning by the backend's kind: its own kind, and its message about the other record.
+    WARNINGS = {
+      'duplicate' => ['duplicate', 'is the same example as %s'],
+      'conflict' => ['conflict', 'has the same prompt as %s and another answer'],
+      'leak' => ['leak', 'is the same example as %s of the evaluation dataset'],
+      'leaked_prompt' => ['leak', 'has the prompt of %s of the evaluation dataset']
+    }.freeze
+    private_constant :WARNINGS
+    # The kinds of warnings, in the order they are listed.
+    WARNING_KINDS = %w(leak conflict duplicate).freeze
 
-    def initialize(format:, examples:, kept:, tokens:, errors:, error_count:, skipped:, skipped_count:)
+    attr_reader :format, :examples, :kept, :tokens, :errors, :error_count, :skipped, :skipped_count, :warnings, :warning_counts
+
+    def initialize(format:, examples:, kept:, tokens:, errors:, error_count:, skipped:, skipped_count:, warnings: [], warning_counts: {})
       @format = format
       @examples = examples
       @kept = kept
@@ -36,6 +48,13 @@ module RPEFT
       @error_count = error_count
       @skipped = skipped.freeze
       @skipped_count = skipped_count
+      @warnings = warnings.freeze
+      # How many there are of each kind, listed or not.
+      @warning_counts = WARNING_KINDS.to_h { |kind| [kind, warning_counts.fetch(kind, 0)] }.freeze
+    end
+
+    def warning_count
+      warning_counts.values.sum
     end
 
     def ok?
@@ -44,22 +63,38 @@ module RPEFT
 
     class << self
       # @api private
-      def run(model:, dataset:, max_length:, train_on_prompt:)
+      def run(model:, dataset:, eval_dataset:, max_length:, train_on_prompt:)
         input = Input.new(dataset)
         return input.report unless input.format
+
+        evaluation = evaluation_input(eval_dataset) if eval_dataset
+        # Text and instruction records may be used together, but have no form in which they could be the same.
+        comparable = evaluation && evaluation.backend_format == input.backend_format
 
         result = RPEFT.backend.check_dataset(
           'model' => model,
           'dataset_path' => input.path,
           'dataset_format' => input.backend_format,
+          'eval_dataset_path' => comparable ? evaluation.path : nil,
           'text_field' => 'text',
           'max_length' => max_length,
           'train_on_prompt' => train_on_prompt,
           'trust_remote_code' => false
         )
-        input.report(result)
+        input.report(result, evaluation)
       ensure
         input&.discard
+        evaluation&.discard
+      end
+
+      private
+
+      def evaluation_input(dataset)
+        input = Input.new(dataset)
+        return input if input.format
+
+        input.discard
+        raise DatasetError, "the evaluation dataset cannot be compared with: #{input.report.errors.map { |error| [error.location, error.message].compact.join(' ') }.first}"
       end
     end
 
@@ -93,7 +128,7 @@ module RPEFT
         discard unless prepared
       end
 
-      def report(result = nil)
+      def report(result = nil, evaluation = nil)
         errors = @findings + (result ? result['errors'].map { |entry| finding(entry, entry['kind'], entry['message']) } : [])
         skipped = result ? result['skipped'].map { |entry| finding(entry) } : []
         error_count = @findings.size + (result ? result['error_count'] : 0)
@@ -109,8 +144,14 @@ module RPEFT
         DatasetCheck.new(
           format: @format, examples: records, kept: kept, tokens: result && result['tokens']&.transform_keys(&:to_sym),
           errors: errors.sort_by { |error| [error.line || error.record || 0] }.first(LIMIT), error_count: error_count,
-          skipped: skipped, skipped_count: result ? result['skipped_count'] : 0
+          skipped: skipped, skipped_count: result ? result['skipped_count'] : 0,
+          warnings: result ? result['warnings'].map { |entry| warning(entry, evaluation) } : [], warning_counts: result ? result['warning_counts'] : {}
         )
+      end
+
+      # A place in the source by the backend's entry, which numbers the lines of the file it read.
+      def locate(entry)
+        @by_record && !@sources ? {record: entry['record']} : place(entry['line'])
       end
 
       def discard
@@ -238,10 +279,14 @@ module RPEFT
         @findings << Finding.new(line: line, record: record, kind: kind, message: message)
       end
 
-      # A finding from the backend, which numbers the lines of the file it read.
       def finding(entry, kind = nil, message = nil)
-        where = @by_record && !@sources ? {record: entry['record']} : place(entry['line'])
-        Finding.new(**where, kind: kind, message: message)
+        Finding.new(**locate(entry), kind: kind, message: message)
+      end
+
+      def warning(entry, evaluation)
+        kind, message = WARNINGS.fetch(entry['kind'])
+        related = Finding.new(**(kind == 'leak' ? evaluation : self).locate(entry['other'])).location
+        Finding.new(**locate(entry), kind: kind, message: Kernel.format(message, related), related: related)
       end
 
       def temporary_dir

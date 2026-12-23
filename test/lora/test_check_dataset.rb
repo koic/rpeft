@@ -45,6 +45,80 @@ class TestLoRACheckDataset < RPEFTTest
     refute_path_exists check_config['dataset_path'], 'the normalized copy is removed afterwards'
   end
 
+  def test_warnings_name_both_records_and_leave_the_dataset_ok
+    path = write('instructions.jsonl', [{instruction: 'a', output: 'b'}, '', {instruction: 'c'}, {instruction: 'e', output: 'f'}, {instruction: 'e', output: 'g'}])
+    evaluation = write('eval.jsonl', ['', {instruction: 'x', output: 'y'}, {instruction: 'e', output: 'z'}])
+    respond_with(backend_result(records: 3, kept: 3, warnings: [
+                                  warning(1, 'leak', 1), warning(2, 'leaked_prompt', 2), warning(3, 'conflict', 2), warning(3, 'duplicate', 1)
+                                ]))
+
+    report = RPEFT::LoRA.check_dataset(model: 'fake/model', dataset: path, eval_dataset: evaluation, max_length: 64)
+
+    assert_equal([
+                   ['line 1', 'leak', 'is the same example as line 2 of the evaluation dataset', 'line 2'],
+                   ['line 4', 'leak', 'has the prompt of line 3 of the evaluation dataset', 'line 3'],
+                   ['line 5', 'conflict', 'has the same prompt as line 4 and another answer', 'line 4'],
+                   ['line 5', 'duplicate', 'is the same example as line 1', 'line 1']
+                 ], report.warnings.map { |found| [found.location, found.kind, found.message, found.related] })
+    assert_equal 4, report.warning_count
+    assert_equal({'leak' => 2, 'conflict' => 1, 'duplicate' => 1}, report.warning_counts)
+    assert_equal ['line 3'], report.errors.map(&:location)
+    assert_equal 'completion', check_config['dataset_format']
+    refute_equal evaluation, check_config['eval_dataset_path'], 'the evaluation dataset is normalized as well'
+    refute_path_exists check_config['eval_dataset_path']
+  end
+
+  def test_warnings_leave_ok_true
+    respond_with(backend_result(records: 2, kept: 2, warnings: [warning(2, 'duplicate', 1)]))
+
+    report = check(write('text.jsonl', [{text: 'a'}, {text: 'a'}]))
+
+    assert_predicate report, :ok?
+    assert_equal({'leak' => 0, 'conflict' => 0, 'duplicate' => 1}, report.warning_counts)
+  end
+
+  def test_warnings_on_ruby_records_go_by_number
+    respond_with(backend_result(records: 2, kept: 2, warnings: [warning(2, 'leak', 1)]))
+    records = [{text: 'a'}, {text: 'b'}]
+    evaluation = RPEFT::Dataset.from_records([{text: 'b'}])
+    report = RPEFT::LoRA.check_dataset(model: 'fake/model', dataset: records, eval_dataset: evaluation)
+
+    assert_equal ['record 2', 'is the same example as record 1 of the evaluation dataset'], [report.warnings.first.location, report.warnings.first.message]
+    assert_path_exists evaluation.path, 'a Dataset belongs to the caller'
+  ensure
+    evaluation&.discard
+  end
+
+  def test_text_and_instruction_records_are_not_compared
+    RPEFT::LoRA.check_dataset(model: 'fake/model', dataset: [{text: 'a'}], eval_dataset: [{instruction: 'a', output: 'b'}])
+
+    assert_nil check_config['eval_dataset_path']
+  end
+
+  def test_refuses_an_evaluation_dataset_there_is_nothing_to_compare_with
+    {'not json' => /cannot be compared with: line 1 is not valid JSON/, '' => /cannot be compared with: holds no records/}.each do |line, message|
+      error = assert_raises(RPEFT::DatasetError) {
+        RPEFT::LoRA.check_dataset(model: 'fake/model', dataset: [{text: 'a'}], eval_dataset: write('eval.jsonl', [line]))
+      }
+
+      assert_match message, error.message
+    end
+    assert_empty @backend.calls
+  end
+
+  def test_an_interrupt_leaves_no_copy_of_either_dataset
+    copies = -> { Dir.glob(File.join(Dir.tmpdir, 'rpeft-check-*')) }
+    before = copies.call
+    @backend.define_singleton_method(:check_dataset) do |_config|
+      raise Interrupt
+    end
+
+    assert_raises(Interrupt) do
+      RPEFT::LoRA.check_dataset(model: 'fake/model', dataset: [{instruction: 'a', output: 'b'}], eval_dataset: [{instruction: 'c', output: 'd'}])
+    end
+    assert_empty copies.call - before
+  end
+
   def test_an_instruction_line_not_in_utf8_is_an_error_as_it_stops_training
     path = File.join(@workdir, 'instructions.jsonl')
     File.binwrite(path, "#{JSON.generate(instruction: 'a', output: 'b')}\n{\"instruction\": \"\xFF\", \"output\": \"b\"}\n")
@@ -193,9 +267,14 @@ class TestLoRACheckDataset < RPEFTTest
     @backend.calls.reverse.find { |name, _| name == :check_dataset }.last
   end
 
-  def backend_result(records:, kept:, errors: [], skipped: [])
+  def backend_result(records:, kept:, errors: [], skipped: [], warnings: [])
     {'records' => records, 'kept' => kept, 'tokens' => {'min' => 10, 'median' => 20, 'max' => 30},
-     'errors' => errors, 'error_count' => errors.size, 'skipped' => skipped, 'skipped_count' => skipped.size}
+     'errors' => errors, 'error_count' => errors.size, 'skipped' => skipped, 'skipped_count' => skipped.size,
+     'warnings' => warnings, 'warning_counts' => warnings.map { |entry| entry['kind'].sub('leaked_prompt', 'leak') }.tally}
+  end
+
+  def warning(record, kind, other)
+    {'line' => record, 'record' => record, 'kind' => kind, 'other' => {'line' => other, 'record' => other}}
   end
 
   def messages

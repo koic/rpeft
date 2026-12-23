@@ -514,6 +514,22 @@ Unlike training, it does not stop at the first record that would stop training, 
 each list holds the first 20, and `error_count` and `skipped_count` count them all. `ok?` means the dataset passes the preprocessing training runs on it:
 the model, its memory, and the device are not checked, and the tokenizer's chat template runs as it does in training.
 
+It also warns of records that training takes, but that are likely a mistake. With `eval_dataset:`, that includes those the evaluation dataset holds as well,
+which make a validation loss or a score look better than it is:
+
+```ruby
+report = RPEFT::LoRA.check_dataset(model: 'Qwen/Qwen2.5-Coder-0.5B', dataset: 'train.jsonl', eval_dataset: 'test.jsonl')
+report.warnings.each { |warning| puts "#{warning.location} #{warning.message}" }
+# line 93 has the prompt of line 5 of the evaluation dataset
+# line 87 has the same prompt as line 60 and another answer
+# line 42 is the same example as line 18
+```
+
+Remove an example that is in both from the training dataset, not from the evaluation dataset: a score is comparable with earlier ones only while the evaluation dataset stays the same.
+
+Examples are compared exactly, as the tokens training is given, so rephrased questions are not found, and what is found is true: whether it is a mistake is for you to say, as a prompt may well have several right answers.
+Warnings leave `ok?` as it is, each kind lists the first 20, and `warning_counts` counts them all, as in `{'leak' => 1, 'conflict' => 1, 'duplicate' => 1}`. Text records are not compared with instruction records, whose form they do not share.
+
 `dataset:` also accepts any Enumerable of record Hashes in the same three shapes, so data built in Ruby needs no file of its own:
 
 ```ruby
