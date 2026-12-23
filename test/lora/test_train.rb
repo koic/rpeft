@@ -183,6 +183,25 @@ class TestLoRATrain < RPEFTTest
     assert_raises(RPEFT::ConfigurationError) { train(dropout: 1.5) }
   end
 
+  def test_sends_the_seed_to_the_backend_and_records_it
+    [[{}, 42], [{seed: 0}, 0], [{seed: (2**32) - 1}, (2**32) - 1]].each do |options, expected|
+      adapter = train(**options, output_dir: File.join(@workdir, "seed-#{expected}"))
+
+      assert_equal expected, @backend.calls.last.last['seed']
+      assert_equal expected, adapter.metadata.dig('training', 'seed')
+      assert_includes File.read(File.join(adapter.path, 'README.md')), "| Seed | #{expected} |"
+    end
+  end
+
+  def test_rejects_a_seed_numpy_would_not_take
+    [-1, 2**32, 1.0, '1', nil, true].each do |seed|
+      error = assert_raises(RPEFT::ConfigurationError) { train(seed: seed) }
+
+      assert_match(/seed must be an Integer from 0 to 2\*\*32 - 1/, error.message)
+    end
+    assert_empty(@backend.calls.select { |call| call.first == :train_lora })
+  end
+
   def test_rejects_a_non_array_target_modules
     assert_raises(RPEFT::ConfigurationError) { train(target_modules: 'q_proj') }
   end

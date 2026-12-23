@@ -12,6 +12,7 @@ It is an independent project, not affiliated with Hugging Face.
 - LoRA fine-tuning from JSONL files or Ruby Enumerables, in plain text, instruction, and chat formats
 - Early stopping at the epoch with the lowest validation loss, measured on a share of the dataset held out for it
 - Training on a base model loaded in 4-bit (QLoRA), so a larger model fits in less memory
+- The same adapter again from the same seed, so that options can be compared
 - Merging an adapter into its base model to produce a standalone model
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
 - `rpeft chat`, a conversation with a model in the terminal
@@ -373,6 +374,7 @@ is refused, since disabling it does not give the base model back.
 | `gradient_accumulation_steps:` | `1`     | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
 | `gradient_checkpointing:`      | `nil`   | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
 | `learning_rate:`               | `2e-4`  | Learning rate                                                                                          |
+| `seed:`                        | `42`    | Random seed of the run (see [Repeating a run](#repeating-a-run))                                       |
 | `max_length:`                  | `512`   | Max token length per example                                                                           |
 | `train_on_prompt:`             | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)                    |
 | `quantization:`                | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))                     |
@@ -392,6 +394,16 @@ of its attention layers; LoRA adds its trainable weights to the targeted ones an
   or when the defaults do not learn the task well enough. It trains more parameters, 4.4 million instead of 540 thousand on `Qwen/Qwen2.5-Coder-0.5B`,
   so a run takes longer and needs more memory, and the adapter is larger.
 - An Array names the modules, such as `%w(q_proj v_proj)`, for a choice of your own.
+
+### Repeating a run
+
+To tell whether an option made the difference or chance did, compare runs with the same `seed:` (`--seed`). It gives the same adapter for the same dataset, options,
+library versions, and device: it sets the weights LoRA starts from, the order of the examples, and dropout.
+So two values of an option, such as `learning_rate:`, can be compared from the same start, and runs that differ in `seed:` alone show how much is chance.
+It is 42 unless given. Another device or library version gives other numbers, and some operations on a GPU are not exactly repeatable.
+
+`eval_split:` holds out the same examples whatever the seed, so the validation losses of such runs can be compared. A run resumed from a checkpoint takes the same `seed:`
+as the one interrupted, and another is refused.
 
 ### Training with less memory
 

@@ -62,6 +62,19 @@ class TestCLILoRATrain < RPEFTTest
     refute config['train_on_prompt']
   end
 
+  def test_seed_reaches_the_backend
+    options = ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, 'adapter'), '--seed']
+    status, = run_cli([*options, '7'])
+
+    assert_equal 0, status
+    assert_equal 7, @backend.calls.last.last['seed']
+
+    status, _out, err = run_cli([*options, '-1'])
+
+    refute_equal 0, status
+    assert_match(/\Arpeft: seed must be an Integer/, err)
+  end
+
   def test_shows_control_characters_in_the_name_of_the_output_directory
     status, out, = run_cli(
       ['lora', 'train', '--model', 'fake/model', '--dataset', @dataset, '--output', File.join(@workdir, "a\e[2J"), '--device', 'cpu']

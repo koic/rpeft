@@ -16,6 +16,8 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size gradient_accumulation_steps max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
+    # What NumPy takes, which Transformers seeds along with PyTorch.
+    SEEDS = (0...(2**32))
     # PEFT's shorthand for every linear layer but the output layer.
     ALL_LINEAR = 'all-linear'
     # Kept for code written against 0.6.0, where the types were defined here.
@@ -23,7 +25,7 @@ module RPEFT
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -40,7 +42,8 @@ module RPEFT
           checkpoints: checkpoints,
           resume: resume,
           early_stopping_patience: early_stopping_patience,
-          eval_split: eval_split
+          eval_split: eval_split,
+          seed: seed
         }
         model = Arguments.model(model, 'model')
         output_dir = Arguments.path(output_dir, 'output_dir') if output_dir
@@ -117,6 +120,9 @@ module RPEFT
         validate_train_on_prompt(options[:train_on_prompt])
         validate_gradient_checkpointing(options[:gradient_checkpointing])
         Quantization.validate(options[:quantization])
+        return if options[:seed].is_a?(Integer) && SEEDS.cover?(options[:seed])
+
+        raise ConfigurationError, "seed must be an Integer from 0 to 2**32 - 1, got #{options[:seed].inspect}"
       end
 
       def validate_train_on_prompt(train_on_prompt)
@@ -216,7 +222,7 @@ module RPEFT
           'train_on_prompt' => options[:train_on_prompt],
           'quantization' => options[:quantization]&.to_s,
           'logging_steps' => 5,
-          'seed' => 42,
+          'seed' => options[:seed],
           'trust_remote_code' => false,
           'save_strategy' => options[:checkpoints] ? 'epoch' : 'no',
           'resume_from_checkpoint' => options[:resume],
@@ -284,6 +290,7 @@ module RPEFT
             'gradient_checkpointing' => result['gradient_checkpointing'],
             'eval_batch_size' => result['eval_batch_size'],
             'learning_rate' => options[:learning_rate],
+            'seed' => options[:seed],
             'max_length' => options[:max_length],
             'train_on_prompt' => options[:train_on_prompt],
             'quantization' => result['quantization'],

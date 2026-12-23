@@ -83,6 +83,7 @@ module RPEFT
           'Batch size' => training['batch_size'],
           'Gradient accumulation steps' => training['gradient_accumulation_steps'],
           'Learning rate' => training['learning_rate'],
+          'Seed' => training['seed'],
           'Max length' => training['max_length'],
           'Dataset format' => training['dataset_format'],
           'Trained on the prompt' => (training['train_on_prompt'] ? 'yes' : 'no')

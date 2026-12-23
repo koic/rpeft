@@ -5,7 +5,7 @@ module RPEFT
     # @api private
     class LoRATrain < Command
       PASSTHROUGH_OPTIONS = %i(
-        rank alpha dropout target_modules epochs batch_size gradient_accumulation_steps gradient_checkpointing learning_rate max_length train_on_prompt quantization device
+        rank alpha dropout target_modules epochs batch_size gradient_accumulation_steps gradient_checkpointing learning_rate seed max_length train_on_prompt quantization device
         eval_dataset eval_split early_stopping_patience
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
@@ -62,6 +62,9 @@ module RPEFT
           end
           o.on('--learning-rate F', Float, 'Learning rate (default: 0.0002)') do |v|
             options[:learning_rate] = v
+          end
+          o.on('--seed N', Integer, 'Random seed of the run; the same one repeats it (default: 42)') do |v|
+            options[:seed] = v
           end
           o.on('--max-length N', Integer, 'Max token length (default: 512)') do |v|
             options[:max_length] = v

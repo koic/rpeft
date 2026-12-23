@@ -6,6 +6,8 @@ from . import _chat, _models
 from ._errors import BackendError, stage
 
 IGNORED = -100
+# Not the seed of the run, so that runs with different ones are evaluated on the same examples.
+SPLIT_SEED = 42
 
 # The record fields each backend format reads. text_field stands in for the configurable text column.
 FIELDS = {"text": ("text_field",), "completion": ("prompt", "completion"), "messages": ("messages",)}
@@ -53,10 +55,10 @@ def load_tokenized_dataset(
         return Dataset.from_list(examples), skipped
 
 
-def hold_out(dataset, share, seed):
+def hold_out(dataset, share):
     """Splits share of a tokenized dataset off for evaluation and returns what is left to train on, and that share.
 
-    The same dataset, share, and seed always hold out the same examples, so a resumed run goes on with its own split.
+    The same dataset and share always hold out the same examples, so a resumed run goes on with its own split.
     """
     with stage("dataset"):
         # As Datasets rounds; RPEFT::Dataset.split_sizes is the same rule for the dry run.
@@ -66,7 +68,7 @@ def hold_out(dataset, share, seed):
                 "dataset", "eval_split %g holds out %d of %d examples, which leaves none to train on" % (share, held, len(dataset))
             )
 
-        parts = dataset.train_test_split(test_size=share, shuffle=True, seed=seed, load_from_cache_file=False)
+        parts = dataset.train_test_split(test_size=share, shuffle=True, seed=SPLIT_SEED, load_from_cache_file=False)
         trained = {_identity(example) for example in parts["train"]}
         repeated = sum(_identity(example) in trained for example in parts["test"])
         if repeated:

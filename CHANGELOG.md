@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `RPEFT::LoRA.train` accepts `seed:` (`--seed`), 42 by default. `eval_split:` holds out the same examples whatever it is
+
+### Changed
+
+- Training twice with the same dataset, options, library versions, and device gives the same adapter. LoRA's weights were drawn before anything was seeded,
+  so every run started from others
+
 ## 0.15.0 (2026-12-25)
 
 A check of a dataset now also finds likely mistakes before time goes into training: examples that are in the evaluation dataset as well,

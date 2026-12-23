@@ -2,7 +2,7 @@ import gc
 import os
 import shutil
 
-from . import _accumulation, _chat, _checkpointing, _data, _device, _early_stopping, _models
+from . import _accumulation, _chat, _checkpointing, _data, _device, _early_stopping, _models, _seed
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -20,6 +20,8 @@ def train_lora(config, on_progress=None):
 
     model = None
     try:
+        # Loading draws the weights a checkpoint lacks, such as an output layer it was saved without.
+        _seed.settle(_seed.of(config))
         tokenizer, model = _models.load_tokenizer_and_model(
             config["base_model"],
             dtype=dtype,
@@ -42,7 +44,7 @@ def train_lora(config, on_progress=None):
         if config.get("eval_dataset_path"):
             eval_dataset, eval_skipped = _load_dataset(config, tokenizer, "eval_dataset")
         elif config.get("eval_split") is not None:
-            dataset, eval_dataset = _data.hold_out(dataset, config["eval_split"], config.get("seed", 42))
+            dataset, eval_dataset = _data.hold_out(dataset, config["eval_split"])
 
         with stage("training"):
             token_rows = _token_rows(config, tokenizer, model, lora.get("target_modules"))
@@ -56,6 +58,8 @@ def train_lora(config, on_progress=None):
             # A model's config may have turned checkpointing on as it loaded, which neither of the above turns off.
             if checkpointing is False and _checkpointing.enabled(model):
                 _checkpointing.disable(model)
+            # Again, so that LoRA's weights do not depend on what loading drew. The Trainer seeds only after they are drawn.
+            _seed.settle(_seed.of(config))
             model, target_modules, param_counts = _apply_lora(model, lora, token_rows)
             trainer = _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtype, quantization)
             accumulation = config.get("gradient_accumulation_steps", 1)
@@ -70,7 +74,10 @@ def train_lora(config, on_progress=None):
             stopping = _early_stopping.early_stopping(model, patience) if patience is not None else None
             if stopping is not None:
                 trainer.add_callback(stopping)
+            if config.get("save_strategy", "no") != "no":
+                trainer.add_callback(_seed.record(_seed.of(config)))
             resume = _resume_point(config)
+            _seed.refuse_other(resume, _seed.of(config))
             metrics = trainer.train(resume_from_checkpoint=resume).metrics
             if progress is not None and progress.stopped:
                 # Nothing is saved: an adapter cut short is not the one that was asked for.
@@ -260,7 +267,7 @@ def _build_trainer(model, tokenizer, dataset, eval_dataset, config, device, dtyp
         eval_strategy="epoch" if eval_dataset is not None else "no",
         save_strategy=config.get("save_strategy", "no"),
         report_to=[],
-        seed=config.get("seed", 42),
+        seed=_seed.of(config),
         bf16=(dtype == "bfloat16"),
         fp16=False,
         dataloader_pin_memory=(device == "cuda"),

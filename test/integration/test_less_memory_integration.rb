@@ -210,8 +210,6 @@ class TestLessMemoryIntegration < Minitest::Test
   # A run without an output of its own gets a directory of its own; one with an output reuses it, as resume: true needs.
   def train(model: TINY_LLAMA, dataset: TEXT * 4, output: nil, **options, &block)
     options = {rank: 2, epochs: 1, batch_size: 2, max_length: 64, device: :cpu}.merge(options)
-    # LoRA's weights are drawn before the Trainer seeds its run, so runs to compare start from the same numbers.
-    PyCall.exec('torch.manual_seed(0)')
     RPEFT::LoRA.train(model: model, dataset: dataset, output_dir: File.join(@workdir, output || "adapter-#{@trained = @trained.to_i + 1}"), **options, &block)
   end
 
@@ -275,14 +273,14 @@ class TestLessMemoryIntegration < Minitest::Test
           rpeft_test_eval_batches.append(int(inputs["input_ids"].shape[0]))
           return rpeft_test_originals["prediction_step"](self, model, inputs, *args, **kwargs)
 
-      def rpeft_test_init(self, *args, **kwargs):
+      def rpeft_test_keeping_init(self, *args, **kwargs):
           rpeft_test_originals["init"](self, *args, **kwargs)
           rpeft_test_trainers.append(self)
 
       accelerate.Accelerator.clip_grad_norm_ = rpeft_test_clip
       transformers.modeling_utils.checkpoint = rpeft_test_checkpoint
       transformers.Trainer.prediction_step = rpeft_test_prediction_step
-      transformers.Trainer.__init__ = rpeft_test_init
+      transformers.Trainer.__init__ = rpeft_test_keeping_init
 
       def rpeft_test_restore():
           accelerate.Accelerator.clip_grad_norm_ = rpeft_test_originals["clip"]
