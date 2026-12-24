@@ -336,6 +336,20 @@ so its score is near zero on most datasets. `scorer:` says what a correct answer
 adapter.evaluate('test.jsonl', scorer: ->(expected, actual) { actual.include?(expected) })
 ```
 
+Any Ruby will do. For a model that answers in JSON, this passes the same data whatever its spacing and the order of its keys, and fails an answer that is not JSON:
+
+```ruby
+require 'json'
+
+same_data = lambda do |expected, actual|
+  JSON.parse(actual) == JSON.parse(expected)
+rescue JSON::ParserError
+  false
+end
+
+adapter.evaluate('test.jsonl', scorer: same_data)
+```
+
 `evaluation.examples` holds each example's `expected` answer, its `prompt` as the model saw it, and the `fine_tuned` and `baseline` answers, each with `text`, `passed?`,
 `new_tokens`, and `cut_off?`, which tells an answer that `max_new_tokens:` (256 by default) ended from one the model finished.
 A block is called with each example as it is done; an exception raised in it, or Ctrl-C, ends the evaluation at the next example. `limit:` evaluates the first examples alone.
