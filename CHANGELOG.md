@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-25)
+
+A check of a dataset now also finds likely mistakes before time goes into training: examples that are in the evaluation dataset as well,
+that contradict each other, or that repeat.
 
 ### Added
 
