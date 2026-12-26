@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-26)
+
+An adapter can now be trained further, on more examples, without starting over from its base model. A run of training can also be repeated from its seed.
 
 ### Added
 
