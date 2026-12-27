@@ -370,7 +370,7 @@ is refused, since disabling it does not give the base model back.
 | `alpha:`                       | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                                    |
 | `dropout:`                     | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                                  |
 | `target_modules:`              | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults                |
-| `epochs:`                      | `3`     | Training epochs                                                                                        |
+| `epochs:`                      | `3`     | Training epochs. Tens of examples need 10 or more, best with `early_stopping_patience:`                |
 | `batch_size:`                  | `4`     | Per-device batch size                                                                                  |
 | `gradient_accumulation_steps:` | `1`     | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
 | `gradient_checkpointing:`      | `nil`   | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
