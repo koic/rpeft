@@ -27,6 +27,30 @@ It is an independent project, not affiliated with Hugging Face.
 - Training progress through a block, and its history in the adapter metadata
 - A CLI for training, merging, and generation, and `rpeft doctor` to check the Python environment
 
+## Fine-tuning workflow
+
+Fine-tuning often takes more than one run: train, see how well the adapter answers, and if it falls short, change something and train again. These are the steps RPEFT helps with:
+
+```mermaid
+flowchart LR
+  check[Check the dataset] --> train[Train an adapter] --> evaluate[Evaluate it] -- good enough --> use[Use it] --> ship[Ship it]
+  evaluate -. not yet .-> improve[Search the options<br>or train further] -.-> evaluate
+```
+
+The methods and commands for each step are:
+
+| Step               | Ruby                                                                                                                                                                     | Command                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Check the dataset  | [`RPEFT::LoRA.check_dataset`](#dataset)                                                                                                                                  | `rpeft lora train --dry-run`         |
+| Train an adapter   | [`RPEFT::LoRA.train`](#usage)                                                                                                                                            | `rpeft lora train`                   |
+| Evaluate it        | [`adapter.evaluate`](#evaluation)                                                                                                                                        | `rpeft evaluate`                     |
+| Search the options | [`RPEFT::LoRA.search`](#searching-the-options)                                                                                                                           | `rpeft lora search`                  |
+| Train further      | [`adapter.train`](#training-an-adapter-further)                                                                                                                          | `rpeft lora train --adapter`         |
+| Use it             | [`generate`, `chat`](#generation), and [`open`](#keeping-a-model-loaded)                                                                                                 | `rpeft generate`, `rpeft chat`       |
+| Ship it            | [`adapter.merge`](#merging-an-adapter), [`push_to_hub`](#sharing-on-the-hugging-face-hub), [`export_gguf`](#exporting-to-gguf), [`export_to_ollama`](#running-in-ollama) | `rpeft lora merge`, `push`, `export` |
+
+Where an adapter can be shipped, and whether to merge it first, is shown in [Shipping an adapter](#shipping-an-adapter).
+
 ## The model behind the API
 
 [LoRA](https://arxiv.org/abs/2106.09685) keeps the base model weights $W_0$ frozen and learns a low-rank update of rank $r$, scaled by $\alpha / r$:
@@ -626,10 +650,25 @@ Apple Silicon Macs (M1 and later) are a first-class target: small models such as
 Training uses float32 on MPS (half precision there is numerically fragile), bfloat16 on capable CUDA GPUs, and `PYTORCH_ENABLE_MPS_FALLBACK=1` is set automatically for
 operators MPS does not implement. Merging always runs on CPU, which is the memory-safest place for it.
 
+### Shipping an adapter
+
+Where an adapter goes decides whether to merge it into its base model first. RPEFT's exports to [GGUF](#exporting-to-gguf) and [Ollama](#running-in-ollama) need a merged model,
+and so does a program that does not load adapters. The [Hugging Face Hub](#sharing-on-the-hugging-face-hub) takes either:
+
+```mermaid
+flowchart LR
+  adapter[LoRA adapter] -- as it is --> code[Ruby with RPEFT<br>Python with PEFT]
+  adapter -- push_to_hub --> hub[Hugging Face Hub]
+  adapter -- merge --> model[Merged model]
+  model -- push_to_hub --> hub
+  model -- export_to_ollama --> ollama[Ollama]
+  model -- export_gguf --> gguf[GGUF for llama.cpp<br>and other runtimes]
+```
+
 ### Merging an adapter
 
 An adapter works without merging: `#generate`, `#chat`, and `#evaluate` apply it on top of its base model, and it is a few megabytes to keep or share.
-Merge it when a model of its own is needed: for RPEFT's exports to [GGUF](#exporting-to-gguf) and [Ollama](#running-in-ollama), or for a program that does not load adapters.
+Merge it when a model of its own is needed:
 
 ```ruby
 model = RPEFT::LoRA::Adapter.load('./ruby-lora').merge(output_dir: './ruby-model')
