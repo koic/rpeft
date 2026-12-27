@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (2026-12-27)
+
+A search can now find the options to train with, such as the learning rate, by trying several and keeping the best adapter.
 
 ### Added
 
