@@ -624,6 +624,21 @@ Apple Silicon Macs (M1 and later) are a first-class target: small models such as
 Training uses float32 on MPS (half precision there is numerically fragile), bfloat16 on capable CUDA GPUs, and `PYTORCH_ENABLE_MPS_FALLBACK=1` is set automatically for
 operators MPS does not implement. Merging always runs on CPU, which is the memory-safest place for it.
 
+### Merging an adapter
+
+An adapter works without merging: `#generate`, `#chat`, and `#evaluate` apply it on top of its base model, and it is a few megabytes to keep or share.
+Merge it when a model of its own is needed: for RPEFT's exports to [GGUF](#exporting-to-gguf) and [Ollama](#running-in-ollama), or for a program that does not load adapters.
+
+```ruby
+model = RPEFT::LoRA::Adapter.load('./ruby-lora').merge(output_dir: './ruby-model')
+model.generate(prompt)
+```
+
+Without `output_dir:`, the model is in a temporary directory until it is saved with `#save`. `rpeft lora merge` does the same from the [command line](#cli).
+
+The merged model is as large as its base model, and the adapter stays as it is. Merging runs on the CPU and needs system memory for the whole base model.
+An adapter trained in 4-bit may answer a little differently once merged; see [Training in 4-bit](#training-in-4-bit).
+
 ### Exporting to GGUF
 
 A merged model can be written to a single GGUF file for llama.cpp, Ollama, and other local runtimes.
