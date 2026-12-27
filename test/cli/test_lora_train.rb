@@ -25,6 +25,14 @@ class TestCLILoRATrain < RPEFTTest
     assert_empty @backend.calls
   end
 
+  # The options come from what it shares with `rpeft lora search`.
+  def test_help_lists_every_option_as_a_single_value
+    _status, out, = run_cli(%w(lora train --help))
+
+    assert_equal %w(model adapter dataset eval-dataset eval-split early-stopping-patience output rank alpha dropout target-modules epochs batch-size gradient-accumulation-steps gradient-checkpointing learning-rate seed max-length train-on-prompt quantization device dry-run help), out.scan(/^ +(?:-h, )?--(?:\[no-\])?([\w-]+)/).flatten
+    refute_includes out, '[,'
+  end
+
   def test_help_lists_every_dataset_format
     status, out, = run_cli(%w(lora train --help))
 

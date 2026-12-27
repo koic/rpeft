@@ -55,6 +55,11 @@ module RPEFT
         text.to_s.scrub.gsub(/[\x00-\x08\x0B-\x1F\x7F\u0080-\u009F]/) { |char| format('\\x%02X', char.ord) }
       end
 
+      # On one line, whatever the text holds, so that none can pass for another line of a report.
+      def one_line(text)
+        printable(text.to_s.gsub("\n", '\\n'))
+      end
+
       def required_options
         []
       end

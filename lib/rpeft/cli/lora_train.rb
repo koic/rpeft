@@ -4,6 +4,8 @@ module RPEFT
   module CLI
     # @api private
     class LoRATrain < Command
+      include TrainingOptions
+
       PASSTHROUGH_OPTIONS = %i(
         rank alpha dropout target_modules epochs batch_size gradient_accumulation_steps gradient_checkpointing learning_rate seed max_length train_on_prompt quantization device
         eval_dataset eval_split early_stopping_patience
@@ -12,7 +14,6 @@ module RPEFT
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze
       # What an adapter trained further has settled.
       ADAPTER_OPTIONS = %i(rank alpha dropout target_modules quantization).freeze
-      DEVICES = %w(auto cuda mps cpu).freeze
       WARNING_NAMES = {'leak' => 'leaked', 'conflict' => 'conflicting', 'duplicate' => 'repeated'}.freeze
 
       private
@@ -26,72 +27,15 @@ module RPEFT
           o.on('--adapter ADAPTER', 'Adapter to train further (directory or Hugging Face id), kept as it is; --model then overrides its base model') do |v|
             options[:adapter] = v
           end
-          o.on('--dataset FILE', %(Training dataset (JSONL with "text", "instruction"/"output", or "messages" lines))) do |v|
-            options[:dataset] = v
-          end
-          o.on('--eval-dataset FILE', 'Validation dataset held out of training, evaluated after every epoch') do |v|
-            options[:eval_dataset] = v
-          end
-          o.on('--eval-split F', Float, 'Hold this share of the dataset out for evaluation instead, such as 0.1') do |v|
-            options[:eval_split] = v
-          end
-          o.on('--early-stopping-patience N', Integer, 'Stop after N epochs without a lower validation loss, and keep the best epoch') do |v|
-            options[:early_stopping_patience] = v
-          end
+          data_options(o, options)
           o.on('--output DIR', 'Directory to save the trained adapter') do |v|
             options[:output] = v
           end
-          o.on('--rank N', Integer, 'LoRA rank r (default: 8)') do |v|
-            options[:rank] = v
-          end
-          o.on('--alpha N', Float, 'LoRA scaling factor alpha (default: 16)') do |v|
-            options[:alpha] = v
-          end
-          o.on('--dropout F', Float, 'LoRA dropout (default: 0.05)') do |v|
-            options[:dropout] = v
-          end
-          o.on('--target-modules LIST', Array, 'Comma-separated module names, or all-linear for every linear layer (default: auto-detect)') do |v|
-            options[:target_modules] = v.size == 1 ? all_linear(v.first) || v : v
-          end
-          o.on('--epochs N', Integer, 'Training epochs (default: 3)') do |v|
-            options[:epochs] = v
-          end
-          o.on('--batch-size N', Integer, 'Batch size (default: 4)') do |v|
-            options[:batch_size] = v
-          end
-          o.on('--gradient-accumulation-steps N', Integer, 'Batches to accumulate before each update, to save memory (default: 1)') do |v|
-            options[:gradient_accumulation_steps] = v
-          end
-          o.on('--[no-]gradient-checkpointing', 'Recompute activations to save memory (default: as the model is loaded, on for 4-bit)') do |v|
-            options[:gradient_checkpointing] = v
-          end
-          o.on('--learning-rate F', Float, 'Learning rate (default: 0.0002)') do |v|
-            options[:learning_rate] = v
-          end
-          o.on('--seed N', Integer, 'Random seed of the run; the same one repeats it (default: 42)') do |v|
-            options[:seed] = v
-          end
-          o.on('--max-length N', Integer, 'Max token length (default: 512)') do |v|
-            options[:max_length] = v
-          end
-          o.on('--train-on-prompt', 'Also train on the prompt of instruction and chat examples') do
-            options[:train_on_prompt] = true
-          end
-          o.on('--quantization TYPE', Quantization::TYPES.map(&:to_s), 'Load the base model quantized, in nf4 (4-bit, needs bitsandbytes)') do |v|
-            options[:quantization] = v.to_sym
-          end
-          o.on('--device DEVICE', DEVICES,
-               'auto, cuda, mps, or cpu (default: auto)') do |v|
-            options[:device] = v.to_sym
-          end
+          run_options(o, options)
           o.on('--dry-run', 'Check the dataset as training would read it, also for repeated and conflicting examples, and train nothing') do
             options[:dry_run] = true
           end
         end
-      end
-
-      def all_linear(name)
-        name if name.casecmp(LoRA::ALL_LINEAR)&.zero?
       end
 
       def required_options_for(options)
@@ -125,14 +69,6 @@ module RPEFT
         @out.puts format('Training loss (average): %.4f', training['train_loss']) if training['train_loss']
         @out.puts "#{format('Validation loss: %.4f', training['eval_loss'])}#{best_epoch(training)}" if training['eval_loss']
         0
-      end
-
-      def best_epoch(training)
-        best = training['best_epoch']
-        return unless best
-        return " (epoch #{best} of #{training['epochs']}, the lowest)" unless training['stopped_early']
-
-        " (epoch #{best}, the lowest; stopped early after epoch #{training['completed_epochs']} of #{training['epochs']})"
       end
 
       def dry_run(options, source)
@@ -234,11 +170,6 @@ module RPEFT
 
       def count(number, noun)
         "#{number} #{noun}#{'s' unless number == 1}"
-      end
-
-      # One finding per line, whatever its message holds, so that none can pass for another line of the report.
-      def one_line(text)
-        printable(text.to_s.gsub("\n", '\\n'))
       end
     end
   end

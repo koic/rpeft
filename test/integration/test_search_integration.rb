@@ -42,6 +42,21 @@ class TestSearchIntegration < Minitest::Test
     assert_equal ['best'], Dir.children(@workdir) - alone.map { |adapter| File.basename(adapter.path) }
   end
 
+  def test_the_command_finds_what_the_method_does
+    dataset = File.join(@workdir, 'train.jsonl')
+    File.write(dataset, EXAMPLES.map { |example| "#{JSON.generate(example)}\n" }.join)
+    found = RPEFT::LoRA.search(**RUN, dataset: dataset, grid: {learning_rate: [1e-3, 5e-2]}, output_dir: File.join(@workdir, 'method'))
+    out = StringIO.new
+    status = RPEFT::CLI.run(
+      ['lora', 'search', '--model', TINY_LLAMA, '--dataset', dataset, '--eval-split', '0.34', '--epochs', '2', '--batch-size', '2', '--max-length', '64', '--device', 'cpu',
+       '--learning-rate', '1e-3,5e-2', '--output', File.join(@workdir, 'command')], out: out
+    )
+
+    assert_equal 0, status
+    assert_equal weights(found.adapter), weights(RPEFT::LoRA::Adapter.load(File.join(@workdir, 'command')))
+    assert_includes out.string, "Best: --learning-rate #{found.best.options[:learning_rate]}\n"
+  end
+
   # A trial that ran out of memory would take the next with it if it kept its model. What Python would free on its own
   # some time is told apart by turning its automatic collection off.
   def test_no_trial_leaves_its_model_behind

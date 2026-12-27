@@ -2,7 +2,9 @@
 
 require_relative '../rpeft'
 require_relative 'cli/command'
+require_relative 'cli/training_options'
 require_relative 'cli/lora_train'
+require_relative 'cli/lora_search'
 require_relative 'cli/lora_merge'
 require_relative 'cli/generation_options'
 require_relative 'cli/generate'
@@ -22,6 +24,7 @@ module RPEFT
 
       Commands:
         lora train     Fine-tune a base model with LoRA
+        lora search    Train with several values of some options and keep the best adapter
         lora merge     Merge a LoRA adapter into its base model
         generate       Generate text from a base or fine-tuned model
         chat           Chat with a base or fine-tuned model
@@ -41,6 +44,7 @@ module RPEFT
 
       Subcommands:
         train   Fine-tune a base model with LoRA
+        search  Train with several values of some options and keep the best adapter
         merge   Merge a LoRA adapter into its base model
     USAGE
 
@@ -85,6 +89,7 @@ module RPEFT
         subcommand, *rest = argv
         case subcommand
         when 'train' then LoRATrain.run(rest, out: out, err: err)
+        when 'search' then LoRASearch.run(rest, out: out, err: err)
         when 'merge' then LoRAMerge.run(rest, out: out, err: err)
         when nil, 'help', '--help', '-h'
           out.puts LORA_USAGE

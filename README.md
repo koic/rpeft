@@ -455,8 +455,10 @@ and `rank:` hardly any. Every trial starts from the same `seed:` and is measured
   is measured on, cannot be searched, as the losses could not be compared.
 - `search.trials` holds every trial with its `options`, `eval_loss`, and `metadata`. One that fails, by running out of memory for example, has an `error` instead, and the search goes on.
 - `output_dir:` must be new or empty. Whenever a trial is the best so far, its adapter replaces the whole directory, so Ctrl-C leaves the best one found, and nothing else put there is kept. Use the adapter once the search is over.
-- A search may find nothing better than a single run does, when the options already suit the dataset. It is a Ruby API alone, with no command in the CLI.
+- A search may find nothing better than a single run does, when the options already suit the dataset.
 - The lowest loss is a little too good, as it was picked for being the lowest: measure the winner on examples of its own, with [`#evaluate`](#evaluation) for instance. A small lead may be chance, which another `seed:` shows.
+
+`rpeft lora search` does the same from the [command line](#cli), for the options that are numbers.
 
 To pick by a `scorer:` instead, write the loop yourself: train with each value, `#evaluate` each adapter on the same examples, and keep the one with the highest `fine_tuned_score`.
 
@@ -801,7 +803,7 @@ Invalid arguments are rejected in Ruby with `RPEFT::ConfigurationError` before t
 
 ## CLI
 
-The CLI covers the core of the lifecycle: training, merging, generation from a prompt, chat, evaluation, export to GGUF and Ollama,
+The CLI covers the core of the lifecycle: training, a search of its options, merging, generation from a prompt, chat, evaluation, export to GGUF and Ollama,
 and uploading to the Hugging Face Hub. Checkpoints are available from the Ruby API only.
 
 ```console
@@ -828,6 +830,22 @@ Adapter saved to /path/to/ruby-lora
 Training loss (average): 0.4123
 Validation loss: 0.8811 (epoch 4, the lowest; stopped early after epoch 6 of 10)
 ```
+
+`rpeft lora search` trains once for every combination of the values given and keeps the best adapter, as [`RPEFT::LoRA.search`](#searching-the-options) does:
+
+```console
+$ rpeft lora search \
+    --model Qwen/Qwen2.5-Coder-0.5B \
+    --dataset train.jsonl \
+    --eval-split 0.1 \
+    --learning-rate 1e-4,2e-4,5e-4,1e-3 \
+    --epochs 10 \
+    --early-stopping-patience 2 \
+    --output best-lora
+```
+
+`--rank`, `--alpha`, `--dropout`, `--learning-rate`, and `--epochs` take several values, separated by commas; one given a single value is the same for every run, and so are the other options, which are those of `rpeft lora train`.
+`--output` must be new or empty. Ctrl-C ends the search and leaves the best adapter so far there.
 
 ```console
 $ rpeft lora merge \
