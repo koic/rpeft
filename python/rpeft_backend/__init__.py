@@ -17,7 +17,7 @@ import sys
 
 from . import _printable
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 
 def _dumps(value):
