@@ -133,8 +133,7 @@ module RPEFT
         )
       end
 
-      private
-
+      # @api private
       def answer(generated, expected, scorer)
         text = generated['text']
         passed = scorer.call(expected, text)

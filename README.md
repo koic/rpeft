@@ -19,7 +19,7 @@ It is an independent project, not affiliated with Hugging Face.
 - Generation and chat with a merged model, a Hugging Face model id, or an adapter on top of its base model
 - `rpeft chat`, a conversation with a model in the terminal
 - Text streamed to a block as it is written, and a model kept loaded for many generations
-- Evaluation of an adapter against its base model on examples it was not trained on
+- Evaluation of an adapter against its base model on examples it was not trained on, and of the model Ollama runs in the end
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Uploading an adapter or a merged model to the [Hugging Face Hub](https://huggingface.co/models), privately by default, and loading an adapter by its id
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
@@ -43,7 +43,7 @@ The methods and commands for each step are:
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
 | Check the dataset  | [`RPEFT::LoRA.check_dataset`](#dataset)                                                                                                                                  | `rpeft lora train --dry-run`         |
 | Train an adapter   | [`RPEFT::LoRA.train`](#usage)                                                                                                                                            | `rpeft lora train`                   |
-| Evaluate it        | [`adapter.evaluate`](#evaluation)                                                                                                                                        | `rpeft evaluate`                     |
+| Evaluate it        | [`adapter.evaluate`](#evaluation), and [`RPEFT::Ollama.evaluate`](#evaluating-a-model-in-ollama) for the model shipped to Ollama                                         | `rpeft evaluate`                     |
 | Search the options | [`RPEFT::LoRA.search`](#searching-the-options)                                                                                                                           | `rpeft lora search`                  |
 | Train further      | [`adapter.train`](#training-an-adapter-further)                                                                                                                          | `rpeft lora train --adapter`         |
 | Use it             | [`generate`, `chat`](#generation), and [`open`](#keeping-a-model-loaded)                                                                                                 | `rpeft generate`, `rpeft chat`       |
@@ -757,6 +757,31 @@ The format is recorded when the adapter is merged. A model merged before RPEFT 0
 The export works next to the model directory, so that disk needs room for the GGUF file, plus a 16-bit copy of the model for `:q6_k`, `:q5_k_m`, and `:q4_k_m`.
 Its files are removed once Ollama has its own copy; `output_dir:` keeps the GGUF file and the Modelfile in a new or empty directory as well.
 
+### Evaluating a model in Ollama
+
+What an application talks to is no longer the adapter but a model merged from it, usually quantized, and prompted by Ollama. Quantizing changes some answers, the more so the smaller the file.
+`RPEFT::Ollama.evaluate` scores that model on the same dataset as [`adapter.evaluate`](#evaluation), so the loss is known before it is put to use:
+
+```ruby
+adapter.evaluate('test.jsonl').fine_tuned_score # => 0.85
+
+evaluation = RPEFT::Ollama.evaluate('ruby-model', 'test.jsonl')
+evaluation.score # => 0.8
+```
+
+`scorer:`, `max_new_tokens:`, `limit:`, and the block work as in `adapter.evaluate`. Each of `evaluation.examples` has an `answer`, with `text`, `passed?`, `new_tokens`, and `cut_off?`,
+beside its `prompt` and `expected`. If the score is too low, export with a larger `quantize:`, or none.
+
+The model is asked as an application would ask it, with the settings it was registered with. `evaluation.sampled?` tells that it has a `temperature` other than 0, or none, so its score may change from one evaluation to the next.
+A question too long for the model's context raises `RPEFT::GenerationError`, where Ollama would cut it without a word, as one before 0.12.6 still does.
+The model must be registered for the format of the dataset, instruction or messages. Any chat model in Ollama can be scored on messages, so a stock one can be compared.
+
+The score does not compare with that of `adapter.evaluate` on a dataset whose messages hold special tokens of the model as text, such as `<|im_end|>`, which only `adapter.evaluate` takes out,
+or whose replies the chat template changes, such as by leaving out their reasoning, as only `adapter.evaluate` expects them changed.
+
+Python is not used, so the machine only needs Ollama and the gem. The questions go to the server at `host:`, or `OLLAMA_HOST`, or this machine.
+A model that Ollama runs in its cloud is refused, as even a server on this machine would send the questions there.
+
 ### Sharing on the Hugging Face Hub
 
 Training writes a model card (`README.md`) into the adapter, in place of the template PEFT writes: the metadata the Hub uses to link it to its base model,
@@ -956,6 +981,15 @@ Answers saved to /path/to/answers.jsonl
 
 `--output` writes every example and both answers as JSONL to a file it creates, readable by its owner alone, so the answers can be read through after a run.
 It refuses a path already taken, and keeps the examples done when the evaluation is interrupted. `--model`, `--max-new-tokens`, `--limit`, and `--device` work as in `#evaluate`.
+
+With `--ollama` in place of `--adapter`, it scores a model [as Ollama runs it](#evaluating-a-model-in-ollama), on the server `OLLAMA_HOST` names or this machine:
+
+```console
+$ rpeft evaluate \
+    --ollama ruby-model \
+    --dataset test.jsonl
+Ollama:     16/20 (80%)
+```
 
 A merged model is exported to GGUF with `rpeft export gguf`, which takes the same choices as `export_gguf`:
 

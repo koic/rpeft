@@ -73,6 +73,32 @@ module RPEFT
         raise ExportError, "Ollama export of #{model_dir} failed: #{e.message}"
       end
 
+      # Asks a model that Ollama runs the examples of a dataset, as an application would, and scores its answers, which are
+      # those of what is shipped: merged, quantized, and prompted by the template it was registered with. dataset, scorer:,
+      # max_new_tokens:, limit:, and the block are as for LoRA::Adapter#evaluate.
+      # The questions go to the server at host:, or OLLAMA_HOST, or this machine, and Python is not used.
+      # Returns an Ollama::Evaluation.
+      def evaluate(name, dataset, scorer: nil, max_new_tokens: 256, limit: nil, host: nil, &on_example)
+        name = model_name(name)
+        scorer = RPEFT::Evaluation.scorer(scorer)
+        RPEFT::Evaluation.validate(max_new_tokens, limit)
+        # Only now, as nothing else in the gem speaks HTTP.
+        require 'net/http'
+        address = Client.address(host)
+        evaluation_dataset = Dataset.coerce(dataset, limit: limit)
+
+        begin
+          RPEFT::Evaluation.check_format(evaluation_dataset, nil)
+
+          Evaluation::Run.new(
+            name, evaluation_dataset,
+            scorer: scorer, max_new_tokens: max_new_tokens, limit: limit, client: Client.new(address)
+          ).call(&on_example)
+        ensure
+          evaluation_dataset.discard unless evaluation_dataset.equal?(dataset)
+        end
+      end
+
       # @api private
       #
       # How a model registered with these choices takes its prompts: :chat, :instruction, or :as_trained.
@@ -177,3 +203,6 @@ module RPEFT
     end
   end
 end
+
+require_relative 'ollama/client'
+require_relative 'ollama/evaluation'

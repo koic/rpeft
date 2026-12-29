@@ -90,7 +90,48 @@ class TestGGUFIntegration < Minitest::Test
     end
   end
 
+  # Answers are compared with those of the same requests made here, since Transformers may take the other of two nearly
+  # equal tokens.
+  def test_evaluates_a_model_as_ollama_answers
+    skip('install Ollama to run the Ollama export test') unless RPEFT::Ollama.tools['ollama']
+
+    base = loadable_model
+    messages = [{role: 'system', content: 'Be brief.'}, {role: 'user', content: QUESTION}]
+    chats = [{messages: [*messages, {role: 'assistant', content: 'A language.'}]}]
+    instructions = [{instruction: QUESTION, output: 'A language.'}, {instruction: QUESTION, input: 'a gem', output: 'A library.'}]
+    instruction = merged_model('instruction', instructions, base: base)
+
+    registered(instruction) do |name|
+      evaluation = evaluated(name, instructions, '/api/generate', [{prompt: QUESTION}, {prompt: "#{QUESTION}\n\n### Input:\na gem"}])
+
+      refute_predicate evaluation, :sampled?
+      assert_equal trained_instruction('a gem'), rendered('/api/generate', model: name, prompt: evaluation.examples.last.prompt)
+      assert_raises(RPEFT::ConfigurationError) do
+        RPEFT::Ollama.evaluate(name, chats)
+      end
+      assert_raises(RPEFT::GenerationError) { RPEFT::Ollama.evaluate(name, [{instruction: 'a b c ' * 50_000, output: 'a'}]) }
+    end
+    registered(instruction, chat_template: false) do |name|
+      evaluated(name, instructions, '/api/generate', [{prompt: trained_instruction(nil)}, {prompt: trained_instruction('a gem')}])
+    end
+    registered(merged_model('messages', chats, base: base)) do |name|
+      evaluated(name, chats, '/api/chat', [{messages: messages}])
+      assert_raises(RPEFT::ConfigurationError) { RPEFT::Ollama.evaluate(name, instructions) }
+    end
+  end
+
   private
+
+  def evaluated(name, records, path, questions)
+    evaluation = RPEFT::Ollama.evaluate(name, records, max_new_tokens: 20)
+    asked = questions.map { |question|
+      body = ask(path, model: name, **question, options: {num_predict: 20})
+      [body['response'] || body.dig('message', 'content'), body['eval_count'], body['done_reason'] == 'length']
+    }
+
+    assert_equal(asked, evaluation.examples.map { |example| [example.answer.text, example.answer.new_tokens, example.answer.cut_off?] })
+    evaluation
+  end
 
   def merged_model(name = 'text', records = [{text: 'Ruby is fun.'}, {text: 'Gems are libraries.'}], base: TINY_MODEL)
     adapter = RPEFT::LoRA.train(

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require_relative '../support/ollama_server'
 
 class TestCLIEvaluate < RPEFTTest
   def setup
@@ -14,6 +15,7 @@ class TestCLIEvaluate < RPEFTTest
   end
 
   def teardown
+    @server&.stop
     FileUtils.remove_entry(@workdir)
     super
   end
@@ -143,7 +145,76 @@ class TestCLIEvaluate < RPEFTTest
     assert_equal "rpeft: example 1: \\x1B[2Jbad\n", err
   end
 
+  def test_scores_a_model_as_ollama_runs_it
+    output = File.join(@workdir, 'answers.jsonl')
+    status, out, err = evaluate_ollama('--max-new-tokens', '32', '--output', output, answers: ['yes', {'text' => 'one', 'done_reason' => 'length'}])
+
+    assert_equal 0, status
+    assert_equal "Ollama:     1/2 (50%), 1 cut off by --max-new-tokens 32\nAnswers saved to #{output}\n", out
+    assert_equal "Evaluated 1/2\nEvaluated 2/2\n", err
+    assert_equal({'num_predict' => 32}, @server.questions.first.body['options'])
+    assert_empty @backend.calls
+
+    first = JSON.parse(File.readlines(output).first)
+
+    assert_equal %w(number total prompt expected answer), first.keys
+    assert_equal({'text' => 'yes', 'passed' => true, 'new_tokens' => 3, 'cut_off' => false}, first['answer'])
+  end
+
+  def test_limits_the_examples_ollama_is_asked
+    _status, out, = evaluate_ollama('--limit', '1', answers: %w(yes))
+
+    assert_equal "Ollama:     1/1 (100%)\n", out
+  end
+
+  def test_says_when_a_model_in_ollama_samples_its_answers
+    sampled = "The model samples its answers, so another evaluation may give another score.\n"
+    registered_before = "Register it again with RPEFT 0.18.1 or later to have the most likely ones.\n"
+
+    {'num_ctx 4096' => "#{sampled}#{registered_before}", "temperature 0.8\nseed 42" => sampled}.each do |parameters, note|
+      _status, out, = evaluate_ollama(answers: %w(yes two), show: {'template' => '{{ .Prompt }}', 'parameters' => parameters})
+
+      assert_equal "Ollama:     2/2 (100%)\n#{note}", out
+    end
+  end
+
+  def test_refuses_the_options_of_an_adapter_with_ollama
+    {
+      ['--adapter', @adapter_dir] => '--ollama cannot be combined with --adapter',
+      %w(--model fake/base) => '--model cannot be combined with --ollama', %w(--device cpu) => '--device cannot be combined with --ollama'
+    }.each do |options, message|
+      status, _out, err = evaluate_ollama(*options)
+
+      assert_equal 2, status
+      assert_includes err, message
+      assert_empty @server.requests
+    end
+
+    status, _out, err = run_cli(%w(evaluate --ollama support))
+
+    assert_equal 2, status
+    assert_includes err, 'missing required option(s): --dataset'
+  end
+
+  def test_shows_control_characters_in_an_error_of_ollama
+    status, out, err = evaluate_ollama(answers: [[500, {'error' => "\e[2Jbad"}]])
+
+    assert_equal [1, ''], [status, out]
+    assert_equal "rpeft: example 1: \\x1B[2Jbad\n", err
+  end
+
   private
+
+  def evaluate_ollama(*options, **server)
+    @server&.stop
+    @server = OllamaServer.new(**server)
+    env = save_env('OLLAMA_HOST')
+    ENV['OLLAMA_HOST'] = @server.host
+
+    run_cli(['evaluate', '--ollama', 'support', '--dataset', @dataset, *options])
+  ensure
+    restore_env(env)
+  end
 
   def evaluate(*options)
     run_cli(['evaluate', '--adapter', @adapter_dir, '--dataset', @dataset, '--device', 'cpu', *options])

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `RPEFT::Ollama.evaluate` and `rpeft evaluate --ollama` score a model as Ollama runs it, merged and quantized, on the dataset its adapter is evaluated on
+
 ## 0.18.1 (2026-12-29)
 
 A model registered with Ollama no longer answers the same question differently from one time to the next. One registered before has to be registered again for that.

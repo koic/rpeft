@@ -28,7 +28,7 @@ module RPEFT
         lora merge     Merge a LoRA adapter into its base model
         generate       Generate text from a base or fine-tuned model
         chat           Chat with a base or fine-tuned model
-        evaluate       Score a LoRA adapter against its base model on a dataset
+        evaluate       Score a LoRA adapter against its base model, or a model in Ollama, on a dataset
         export gguf    Export a model to a GGUF file for llama.cpp and Ollama
         export ollama  Register a model with Ollama, prompted the way it was trained
         push           Upload an adapter or a model to the Hugging Face Hub
