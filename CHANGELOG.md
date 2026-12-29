@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.18.1 (2026-12-29)
+
+A model registered with Ollama no longer answers the same question differently from one time to the next. One registered before has to be registered again for that.
 
 ### Fixed
 
