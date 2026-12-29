@@ -225,7 +225,7 @@ class TestLoRASearch < RPEFTTest
   def test_every_trial_sees_the_data_of_the_first
     file = File.join(@workdir, 'train.jsonl')
     File.write(file, %({"text":"before"}\n))
-    search = search({4 => 1.0, 8 => 1.0, 16 => 1.0}, dataset: file, eval_dataset: file, eval_split: nil) { File.write(file, %({"text":"after"}\n)) }
+    search = search({4 => 1.0, 8 => 1.0, 16 => 1.0}, dataset: file, eval_dataset: file, eval_split: nil, provenance: true) { File.write(file, %({"text":"after"}\n)) }
 
     assert_equal [%({"text":"before"}\n)], payloads.flat_map { |sent| @backend.datasets.values_at(sent['dataset_path'], sent['eval_dataset_path']) }.flatten.uniq
     assert_equal 'train.jsonl', search.best.metadata.dig('training', 'dataset')

@@ -23,6 +23,9 @@ module RPEFT
           o.on('--public', 'Make the repository public (default: private)') do
             options[:public] = true
           end
+          o.on('--provenance', 'Upload what the adapter records of its datasets, earlier runs, and scores too') do
+            options[:provenance] = true
+          end
         end
       end
 
@@ -31,7 +34,9 @@ module RPEFT
       end
 
       def usage_violation(options)
-        'give exactly one of --adapter and --model' unless options.key?(:adapter) ^ options.key?(:model)
+        return 'give exactly one of --adapter and --model' unless options.key?(:adapter) ^ options.key?(:model)
+
+        '--provenance is of an adapter, not of --model' if options[:provenance] && options[:model]
       end
 
       def execute(options)
@@ -42,7 +47,7 @@ module RPEFT
 
         artifact = options[:adapter] ? LoRA::Adapter.load(options[:adapter]) : Model.new(path: options[:model])
         private = !options[:public]
-        url = artifact.push_to_hub(options[:repo], private: private)
+        url = artifact.push_to_hub(options[:repo], private: private, **(options[:provenance] ? {provenance: true} : {}))
 
         @out.puts "Pushed to #{printable(url)} (#{private ? 'private' : 'public'})"
         0

@@ -22,7 +22,7 @@ module RPEFT
     DEFAULTS = {
       rank: 8, alpha: 16, dropout: 0.05, target_modules: ALL_LINEAR, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false,
       quantization: nil, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1,
-      gradient_checkpointing: nil, seed: 42
+      gradient_checkpointing: nil, seed: 42, provenance: false
     }.freeze
     private_constant :DEFAULTS
     # What NumPy takes, which Transformers seeds along with PyTorch.
@@ -32,7 +32,9 @@ module RPEFT
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: ALL_LINEAR, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
+      # provenance: true records the file names and SHA-256 digests of the datasets in the adapter, which go wherever its
+      # directory does.
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: ALL_LINEAR, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, provenance: false, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -50,7 +52,8 @@ module RPEFT
           resume: resume,
           early_stopping_patience: early_stopping_patience,
           eval_split: eval_split,
-          seed: seed
+          seed: seed,
+          provenance: provenance
         }
         run(Arguments.model(model, 'model'), dataset, eval_dataset, output_dir, device, options, on_progress)
       end
@@ -148,13 +151,24 @@ module RPEFT
 
         options[:eval_dataset] = evaluation_dataset
         options[:dataset_format] = training_dataset.format.to_s
-        payload = request_payload(model, training_dataset, adapter_dir, resolved_device, options, source)
+        provenance = {'earlier_runs' => source ? Provenance.earlier_runs(source, data: options[:provenance]) : []}
+        if options[:provenance]
+          provenance.update(
+            'dataset' => training_dataset.name, 'dataset_sha256' => training_dataset.sha256,
+            'eval_dataset' => evaluation_dataset&.name, 'eval_dataset_sha256' => evaluation_dataset&.sha256
+          )
+        end
+        payload = request_payload(model, training_dataset, adapter_dir, resolved_device, options, source).merge('provenance' => provenance)
         result = run_backend(payload, on_progress, detached)
+        if options[:provenance]
+          changed = {'dataset_sha256' => training_dataset, 'eval_dataset_sha256' => evaluation_dataset}.compact.reject { |name, given| given.sha256?(provenance[name]) }.keys
+          result = result.merge('unknown_provenance' => [*result['unknown_provenance'], *changed])
+        end
 
         adapter = build_adapter(
           adapter_dir: adapter_dir,
           model: model,
-          dataset_name: training_dataset.name,
+          provenance: provenance,
           device: resolved_device,
           options: options,
           result: result,
@@ -200,6 +214,10 @@ module RPEFT
         validate_target_modules(options[:target_modules])
         validate_train_on_prompt(options[:train_on_prompt])
         validate_gradient_checkpointing(options[:gradient_checkpointing])
+        unless [true, false].include?(options[:provenance])
+          raise ConfigurationError, "provenance must be true or false, got #{options[:provenance].inspect}"
+        end
+
         Quantization.validate(options[:quantization])
         return if options[:seed].is_a?(Integer) && SEEDS.cover?(options[:seed])
 
@@ -330,7 +348,7 @@ module RPEFT
         }
       end
 
-      def build_adapter(adapter_dir:, model:, dataset_name:, device:, options:, result:, continued:)
+      def build_adapter(adapter_dir:, model:, provenance:, device:, options:, result:, continued:)
         if continued
           options = options.merge(result.dig('effective_config', 'lora').slice('alpha', 'dropout').transform_keys(&:to_sym))
           options[:rank] = result.dig('effective_config', 'lora', 'r')
@@ -338,7 +356,7 @@ module RPEFT
         target_modules = result.dig('effective_config', 'lora', 'target_modules') || options[:target_modules]
         metadata = build_metadata(
           model: model,
-          dataset_name: dataset_name,
+          provenance: provenance,
           device: device,
           options: options,
           target_modules: target_modules,
@@ -360,12 +378,15 @@ module RPEFT
         )
       end
 
-      def build_metadata(model:, dataset_name:, device:, options:, target_modules:, result:, continued:)
+      def build_metadata(model:, provenance:, device:, options:, target_modules:, result:, continued:)
+        # What was not the same for a checkpoint the run was resumed from is not claimed for the whole of it.
+        unknown = result['unknown_provenance'] || []
         {
           'schema_version' => 1,
           'rpeft_version' => VERSION,
           'kind' => 'lora_adapter',
           'base_model' => model,
+          **{'base_model_revision' => result['base_model_revision']}.except(*unknown),
           'created_at' => Time.now.iso8601,
           'lora' => {
             'rank' => options[:rank],
@@ -374,9 +395,11 @@ module RPEFT
             'target_modules' => target_modules
           },
           'training' => {
-            # Whether it went on from an earlier adapter, whose runs are not in this record.
+            # Whether it went on from an earlier adapter, whose runs are in earlier_runs, or null there if they are unknown.
             'continued' => continued,
-            'dataset' => dataset_name,
+            'earlier_runs' => unknown.include?('earlier_runs') ? nil : provenance['earlier_runs'],
+            **provenance.slice('dataset', 'dataset_sha256').except(*unknown),
+            'examples' => result['num_examples'],
             'dataset_format' => options[:dataset_format],
             'epochs' => options[:epochs],
             'batch_size' => options[:batch_size],
@@ -390,6 +413,7 @@ module RPEFT
             'quantization' => result['quantization'],
             'skipped_examples' => result['skipped_examples'],
             'eval_skipped_examples' => result['eval_skipped_examples'],
+            **provenance.slice('eval_dataset', 'eval_dataset_sha256').except(*unknown),
             'eval_split' => options[:eval_split],
             'eval_examples' => result['eval_examples'],
             'device' => result['device'] || device.to_s,

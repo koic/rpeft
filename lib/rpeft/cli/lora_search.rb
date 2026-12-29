@@ -10,7 +10,7 @@ module RPEFT
       TUNABLE_OPTIONS = %i(rank alpha dropout learning_rate epochs).freeze
       PASSTHROUGH_OPTIONS = %i(
         target_modules batch_size gradient_accumulation_steps gradient_checkpointing seed max_length train_on_prompt quantization device
-        eval_dataset eval_split early_stopping_patience
+        eval_dataset eval_split early_stopping_patience provenance
       ).freeze
 
       private

@@ -18,22 +18,28 @@ module RPEFT
       Model::METADATA_FILE => 'base_model',
       LoRA::Adapter::PEFT_CONFIG_FILE => 'base_model_name_or_path'
     }.freeze
+    # What an adapter records of its data. It is of use to those who know the data, and may tell others whose it is, or that
+    # a file they have was used.
+    TRAINING_PROVENANCE = LoRA::Provenance::DATA_KEYS
 
     class << self
-      # Returns the URL of the repository.
-      def push(dir, repo_id, private: true)
+      # Returns the URL of the repository. Unless provenance: is true, what the metadata records of the datasets, the runs
+      # before, and the scores is left out of what is uploaded.
+      def push(dir, repo_id, private: true, provenance: false)
         unless repo_id.is_a?(String) && repo_id.match?(REPO_ID)
           raise ConfigurationError, "repo must be a Hub repository id such as \"user/name\", got #{repo_id.inspect}"
         end
         raise ConfigurationError, "private must be true or false, got #{private.inspect}" unless [true, false].include?(private)
+        raise ConfigurationError, "provenance must be true or false, got #{provenance.inspect}" unless [true, false].include?(provenance)
 
         dir = directory(dir)
         refuse_unsafe_entries(dir)
         refuse_local_base_model(dir)
 
-        without_dataset_names(dir) do |path|
+        upload = lambda do |path|
           RPEFT.backend.push_to_hub('path' => path, 'repo_id' => repo_id, 'private' => private).fetch('url')
         end
+        provenance ? upload.call(dir) : without_provenance(dir, &upload)
       end
 
       private
@@ -77,16 +83,16 @@ module RPEFT
         end
       end
 
-      # The metadata names the file an adapter was trained on, which is of use here and may tell others whose data it is. Yields
-      # dir, or a copy of what is uploaded of it with the names left out.
-      def without_dataset_names(dir)
+      # Yields dir, or a copy of what is uploaded of it without the provenance.
+      def without_provenance(dir)
         root = File.realpath(dir)
         files = visible_files(root)
         named = files.filter_map { |name|
           next unless File.basename(name) == Model::METADATA_FILE
 
           metadata = JSON.parse(File.read(File.join(root, name)))
-          [name, metadata] if metadata.is_a?(Hash) && metadata['training'].is_a?(Hash) && metadata['training']['dataset']
+          published = public_metadata(metadata)
+          [name, published] if published != metadata
         }.to_h
         return yield(dir) if named.empty?
 
@@ -94,8 +100,7 @@ module RPEFT
           files.each do |name|
             FileUtils.mkdir_p(File.dirname(File.join(copy, name)))
             if named.key?(name)
-              metadata = named[name].merge('training' => named[name]['training'].except('dataset'))
-              File.write(File.join(copy, name), "#{JSON.pretty_generate(metadata)}\n")
+              File.write(File.join(copy, name), "#{JSON.pretty_generate(named[name])}\n")
             else
               FileUtils.copy_file(File.join(root, name), File.join(copy, name))
             end
@@ -105,6 +110,18 @@ module RPEFT
 
           yield copy
         end
+      end
+
+      def public_metadata(metadata)
+        return metadata unless metadata.is_a?(Hash)
+
+        metadata = metadata.except(LoRA::EvaluationRecord::KEY)
+        return metadata unless metadata['training'].is_a?(Hash)
+
+        training = metadata['training'].except(*TRAINING_PROVENANCE)
+        # Unknown rather than absent, which would say that there were none.
+        training['earlier_runs'] = nil if training.key?('earlier_runs') && training['earlier_runs'] != []
+        metadata.merge('training' => training)
       end
 
       def visible_files(root)

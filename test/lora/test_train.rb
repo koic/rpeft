@@ -143,7 +143,7 @@ class TestLoRATrain < RPEFTTest
   end
 
   def test_records_the_dataset_file_name_rather_than_its_path
-    adapter = train
+    adapter = train(provenance: true)
 
     assert_equal 'train.jsonl', adapter.metadata.dig('training', 'dataset')
   end
@@ -151,7 +151,7 @@ class TestLoRATrain < RPEFTTest
   def test_records_the_original_file_name_of_an_instruction_dataset
     File.write(@dataset, %({"instruction":"Say hi","output":"hi"}\n))
 
-    adapter = train
+    adapter = train(provenance: true)
 
     assert_equal 'train.jsonl', adapter.metadata.dig('training', 'dataset')
   end

@@ -20,6 +20,7 @@ It is an independent project, not affiliated with Hugging Face.
 - `rpeft chat`, a conversation with a model in the terminal
 - Text streamed to a block as it is written, and a model kept loaded for many generations
 - Evaluation of an adapter against its base model on examples it was not trained on, and of the model Ollama runs in the end
+- A record of what an adapter was trained on and how it scored, and what differs between two adapters
 - GGUF export of a merged model for llama.cpp, Ollama, and other local runtimes, and registration with Ollama in one step
 - Uploading an adapter or a merged model to the [Hugging Face Hub](https://huggingface.co/models), privately by default, and loading an adapter by its id
 - Apple Silicon (MPS) as a first-class target, with CUDA and CPU auto-detected
@@ -420,6 +421,57 @@ The earlier answers are scored again, against the answers expected now and by th
 `save` writes the examples and answers to a new file that only its owner can read. As it repeats the dataset, keep it where the dataset may be kept.
 Evaluations of [a model in Ollama](#evaluating-a-model-in-ollama) are compared the same way, such as those of two quantizations, but not with those of an adapter, whose questions are recorded in another form.
 
+### Telling where an adapter comes from
+
+An adapter records how it was trained, and with `provenance: true` (`--provenance`) also on which data, so that this can still be told when it has been in use for a year:
+
+```ruby
+adapter = RPEFT::LoRA.train(model: 'Qwen/Qwen2.5-Coder-0.5B', dataset: 'train.jsonl', output_dir: './support-v2', provenance: true)
+```
+
+```console
+$ rpeft lora show --adapter support-v2
+Base model:           Qwen/Qwen2.5-Coder-0.5B
+Base model revision:  8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301
+Rank:                 8
+...
+Dataset:              train.jsonl
+Dataset SHA-256:      3f2a9c1b7d50...
+Examples:             1000
+...
+Evaluated:            178/200 (89%) on test.jsonl, base model 1/200 (1%), exact match, SHA-256 9f86d081884c, 2026-12-30
+```
+
+The SHA-256 is that of the dataset's file, as `shasum -a 256 train.jsonl` prints it, so it tells whether a file is the one, even after it was edited under the same name. The revision is the commit of a base model from the Hugging Face Hub.
+An adapter [trained further](#training-an-adapter-further) lists the runs before it as well, with their data only if `provenance: true` is given again.
+
+The file names and digests are in the adapter's directory and go wherever it does, such as into a zip file or a Git repository. They may tell whose data it was, or that a file someone has was used, so nothing of them is recorded unless asked for.
+What is not recorded cannot be added later: ask for it in every run of an adapter that is to be traced.
+
+With `--against`, only what differs from an earlier adapter is shown:
+
+```console
+$ rpeft lora show --adapter support-v2 --against support-v1
+Dataset SHA-256:  9bc1f0a2d4e6 -> 3f2a9c1b7d50
+Examples:         800 -> 1000
+Epochs:           3 -> 10
+Eval loss:        0.4892 -> 0.3771
+```
+
+The scores are there only if an evaluation was asked to record them, since that changes the adapter's directory, and the file name and digest of its dataset only with `provenance: true` here as well:
+
+```ruby
+adapter.evaluate('test.jsonl', record: true, provenance: true)
+adapter.metadata['evaluations'].last['passed'] # => 178
+
+adapter.differences(RPEFT::LoRA::Adapter.load('support-v1'))
+# => {"dataset_sha256" => ["9bc1f0a2...", "3f2a9c1b..."], "examples" => [800, 1000], "epochs" => [3, 10], "eval_loss" => [0.489154..., 0.377102...]}
+```
+
+Do not train into the directory of an adapter while it is evaluated with `record: true`. All of this is in `rpeft_metadata.json`, under the names `differences` uses.
+What an adapter from plain PEFT or an earlier RPEFT does not record is shown as not recorded, and scores are recorded only for an adapter RPEFT trained.
+A run resumed from a checkpoint with another dataset or base model than it began with does not record a digest or a revision that holds for only a part of it. Neither is a digest recorded of a file that changed during the run.
+
 ### Training options
 
 | Option                         | Default        | Meaning                                                                                                |
@@ -442,6 +494,7 @@ Evaluations of [a model in Ollama](#evaluating-a-model-in-ollama) are compared t
 | `early_stopping_patience:`     | `nil`          | Stop after this many epochs without a lower validation loss, and keep the best epoch                   |
 | `checkpoints:`                 | `false`        | Checkpoint every epoch so an interrupted run can resume; removed once training ends                    |
 | `resume:`                      | `false`        | Resume from the last checkpoint in `output_dir`, given explicitly, with the same options               |
+| `provenance:`                  | `false`        | Record the [file names and digests of the datasets](#telling-where-an-adapter-comes-from)              |
 | `output_dir:`                  | `nil`          | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one                 |
 | `device:`                      | `:auto`        | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                                    |
 
@@ -830,7 +883,7 @@ A model that Ollama runs in its cloud is refused, as even a server on this machi
 ### Sharing on the Hugging Face Hub
 
 Training writes a model card (`README.md`) into the adapter, in place of the template PEFT writes: the metadata the Hub uses to link it to its base model,
-the settings it was trained with, and how to load it. The device and the losses stay in `rpeft_metadata.json`, and so does the dataset's file name, which `push_to_hub` leaves out.
+the settings it was trained with, and how to load it. The device and the losses stay in `rpeft_metadata.json`.
 `adapter.merge` writes one into the merged model as well. Either is under its base model's license, and the dataset's terms may bind it too, which RPEFT cannot know.
 Add `license:` to the adapter's card yourself before making it public; for a merged model, name it when merging:
 
@@ -856,7 +909,9 @@ and a directory holding a link, a hard link, a special file, or a name with cont
 Hidden files and directories, such as `.env`, `.git`, and the checkpoints of an interrupted run, are left out.
 Everything else in the directory is uploaded, so keep nothing there that is not part of the model.
 These checks run before the upload starts, so push only a directory that no one else can write to meanwhile.
-`rpeft_metadata.json` goes too, with the training options, and the time and device of the run, but without the dataset's file name.
+`rpeft_metadata.json` goes too, with the training options, the losses, and the time and device of the run. What it [records of the data](#telling-where-an-adapter-comes-from) is left out: the file names and SHA-256 digests
+of the datasets, if recorded, the runs before, and the scores. `push_to_hub('your-name/ruby-lora', provenance: true)`, or `rpeft push --provenance`, uploads them too, such as for a team that is to trace the adapter.
+A digest does not give the dataset away, but whoever has the same file, or can guess all of it, can tell that it was used.
 A directory that holds a `.jsonl` file, such as a dataset or the answers of an evaluation, is refused.
 What a model learned from its dataset goes with it as well, so check the dataset and the base model's license before making a repository public.
 
@@ -1043,6 +1098,8 @@ Broken: 17, 58, 102, 140
 ```
 
 The numbers are those of the examples in the dataset, blank lines aside, and of the lines `--output` writes. With `--fail-if-worse`, the command exits with 3 if the score fell, so that a CI job fails and can tell it from an error, which exits with 1.
+
+`--record` adds the scores to the metadata of the adapter, which `rpeft lora show` [shows](#telling-where-an-adapter-comes-from), and `--provenance` the file name and digest of the dataset with them.
 
 With `--ollama` in place of `--adapter`, it scores a model [as Ollama runs it](#evaluating-a-model-in-ollama), on the server `OLLAMA_HOST` names or this machine:
 

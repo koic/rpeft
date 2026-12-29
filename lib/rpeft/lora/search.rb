@@ -13,7 +13,7 @@ module RPEFT
       GRID_OPTIONS = %i(rank alpha dropout target_modules learning_rate epochs).freeze
       OPTIONS = [
         *GRID_OPTIONS, :batch_size, :max_length, :train_on_prompt, :quantization, :device, :early_stopping_patience, :gradient_accumulation_steps,
-        :gradient_checkpointing, :seed
+        :gradient_checkpointing, :seed, :provenance
       ].freeze
 
       # One run of training: the options the grid gave it, and its validation loss and metadata, or the error it ended with.

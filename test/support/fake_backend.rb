@@ -6,6 +6,8 @@
 class FakeBackend
   # datasets maps each dataset path passed to train_lora to its lines at call time, because RPEFT removes
   # its temporary copies once training returns.
+  REVISION = ('0123456789' * 4).freeze
+
   attr_reader :calls, :datasets
 
   def initialize(responses: {}, error: nil)
@@ -58,6 +60,8 @@ class FakeBackend
         'final_loss' => 2.5,
         'eval_loss' => config['eval_dataset_path'] || config['eval_split'] ? 2.75 : nil,
         'num_examples' => 4,
+        'base_model_revision' => REVISION,
+        'unknown_provenance' => [],
         'skipped_examples' => 0,
         'eval_skipped_examples' => config['eval_dataset_path'] ? 0 : nil,
         'eval_examples' => config['eval_dataset_path'] || config['eval_split'] ? 1 : nil,
@@ -141,7 +145,7 @@ class FakeBackend
         'baseline' => {'text' => example['baseline'], 'new_tokens' => 256, 'cut_off' => true}
       )
     end
-    {'examples' => examples.size, 'device' => config['device']}
+    {'examples' => examples.size, 'device' => config['device'], 'base_model_revision' => REVISION}
   end
 
   def check_dataset(config)

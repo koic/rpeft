@@ -52,7 +52,14 @@ module RPEFT
         #
         # The file may come from anywhere; what is not an object would fail later as a TypeError, past the CLI's error handling.
         def parse_json_object(file)
-          parsed = JSON.parse(read_limited(file))
+          # The size is that of the file opened, and the read stops at the limit too, so one swapped or still growing
+          # is not read whole either.
+          File.open(file, 'rb') { |io| parse_json(io, file) }
+        end
+
+        # @api private
+        def parse_json(io, file)
+          parsed = JSON.parse(read_limited(io, file))
           raise ModelLoadError, "#{file} does not hold a JSON object" unless parsed.is_a?(Hash)
 
           parsed
@@ -91,10 +98,8 @@ module RPEFT
           )
         end
 
-        # The size is that of the file opened, and the read stops at the limit too, so one swapped or still growing
-        # is not read whole either.
-        def read_limited(file)
-          content = File.open(file, 'rb') { |io| io.size > MAX_JSON_BYTES ? nil : (io.read(MAX_JSON_BYTES + 1) || +'') }
+        def read_limited(io, file)
+          content = io.size > MAX_JSON_BYTES ? nil : (io.read(MAX_JSON_BYTES + 1) || +'')
           if content.nil? || content.bytesize > MAX_JSON_BYTES
             raise ModelLoadError, "#{file} is larger than #{MAX_JSON_BYTES / 1024 / 1024} MB"
           end
@@ -119,15 +124,26 @@ module RPEFT
         self
       end
 
+      # What the metadata of the two records otherwise of where they come from, such as the base model, the settings, and the
+      # data: a Hash of the names in the metadata to Arrays of the value for the earlier adapter and the one for this one.
+      # nil also stands for what an adapter does not record, such as one from plain PEFT, so both may be nil where one
+      # records that there is none.
+      def differences(earlier)
+        raise ConfigurationError, "earlier must be an RPEFT::LoRA::Adapter, got #{earlier.class}" unless earlier.is_a?(Adapter)
+
+        Provenance.differences(earlier, self)
+      end
+
       # Uploads the adapter to a Hugging Face Hub repository, private unless private: false, and returns its URL.
-      def push_to_hub(repo_id, private: true)
-        Hub.push(path, repo_id, private: private)
+      # provenance: true uploads what the adapter records of its datasets, the runs before, and its scores as well.
+      def push_to_hub(repo_id, private: true, provenance: false)
+        Hub.push(path, repo_id, private: private, provenance: provenance)
       end
 
       # Goes on training from this adapter and returns a new one; this one stays as it is. It takes the options of LoRA.train
       # that are about the run. Those about the adapter, such as rank: and quantization:, stay as they were, and so does the
       # base model. The learning rate starts anew. A block is called with a Progress, as by LoRA.train.
-      def train(dataset:, eval_dataset: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
+      def train(dataset:, eval_dataset: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, provenance: false, &on_progress)
         require_base_model(ConfigurationError)
         raise ModelLoadError, "#{path} holds no #{PEFT_CONFIG_FILE}" unless File.file?(File.join(path, PEFT_CONFIG_FILE))
 
@@ -137,7 +153,7 @@ module RPEFT
           dataset: dataset, eval_dataset: eval_dataset, epochs: epochs, batch_size: batch_size, learning_rate: learning_rate, max_length: max_length,
           train_on_prompt: train_on_prompt, output_dir: output_dir, device: device, checkpoints: checkpoints, resume: resume,
           early_stopping_patience: early_stopping_patience, eval_split: eval_split, gradient_accumulation_steps: gradient_accumulation_steps,
-          gradient_checkpointing: gradient_checkpointing, seed: seed, on_progress: on_progress
+          gradient_checkpointing: gradient_checkpointing, seed: seed, provenance: provenance, on_progress: on_progress
         )
       end
 
@@ -208,19 +224,30 @@ module RPEFT
       # whitespace around aside.
       # A block, if given, is called with each Evaluation::Example as it is done; an exception it raises ends
       # the evaluation and is raised from here, as Ctrl-C does at the next example.
-      def evaluate(dataset, scorer: nil, max_new_tokens: 256, limit: nil, device: :auto, &on_example)
+      # record: true adds the scores to rpeft_metadata.json in the adapter's directory, under "evaluations", with what they were
+      # measured on. Do not train into that directory meanwhile. The file name and SHA-256 digest of the dataset are added only
+      # with provenance: true too, as they go wherever the directory does.
+      def evaluate(dataset, scorer: nil, max_new_tokens: 256, limit: nil, device: :auto, record: false, provenance: false, &on_example)
+        {record: record, provenance: provenance}.each do |name, value|
+          raise ConfigurationError, "#{name} must be true or false, got #{value.inspect}" unless [true, false].include?(value)
+        end
+        raise ConfigurationError, 'provenance: true is of what record: true adds, so give both' if provenance && !record
+
+        custom = !scorer.nil?
         scorer = Evaluation.scorer(scorer)
         Evaluation.validate(max_new_tokens, limit)
         require_base_model
         config_file = File.join(path, PEFT_CONFIG_FILE)
         Evaluation.check_adapter_config(self.class.parse_json_object(config_file)) if File.file?(config_file)
         base_quantization = quantization
+        evaluation_record = EvaluationRecord.new(path) if record
         evaluation_dataset = Dataset.coerce(dataset, limit: limit)
 
         begin
           Evaluation.check_format(evaluation_dataset, training_value('dataset_format'))
           examples = []
-          RPEFT.backend.evaluate(
+          sha256 = evaluation_dataset.sha256 if provenance
+          result = RPEFT.backend.evaluate(
             'model' => base_model,
             'adapter_path' => path,
             'dataset_path' => evaluation_dataset.path,
@@ -230,13 +257,33 @@ module RPEFT
             'device' => Device.resolve(device).to_s,
             'trust_remote_code' => false,
             'quantization' => base_quantization&.to_s
-          ) do |entry|
+          ) { |entry|
             example = Evaluation.example(entry, scorer)
             examples << example
             on_example&.call(example)
-          end
+          }
 
-          Evaluation.new(examples: examples, quantization: base_quantization, scorer: scorer)
+          evaluation = Evaluation.new(examples: examples, quantization: base_quantization, scorer: scorer)
+          if record
+            @metadata = evaluation_record.add(
+              {
+                'evaluated_at' => Time.now.iso8601,
+                'rpeft_version' => VERSION,
+                # A directory is not named, as the adapter may be handed over.
+                'base_model' => (base_model if Arguments.hub_id?(base_model)),
+                'base_model_revision' => result['base_model_revision'],
+                **(provenance ? {'dataset' => evaluation_dataset.name} : {}),
+                **(provenance && evaluation_dataset.sha256?(sha256) ? {'dataset_sha256' => sha256} : {}),
+                'examples' => evaluation.size,
+                'passed' => examples.count { |example| example.fine_tuned.passed? },
+                'baseline_passed' => examples.count { |example| example.baseline.passed? },
+                'scorer' => custom ? 'custom' : 'exact match',
+                'max_new_tokens' => max_new_tokens,
+                'limit' => limit
+              }
+            ).freeze
+          end
+          evaluation
         ensure
           evaluation_dataset.discard unless evaluation_dataset.equal?(dataset)
         end

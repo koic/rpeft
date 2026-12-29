@@ -97,6 +97,32 @@ class TestHub < RPEFTTest
   end
 
   # A disk that tells names apart by case is needed for two such names, so the copy is made to lose one.
+  def test_uploads_what_tells_of_the_data_only_when_asked
+    training = {
+      'dataset' => 'train.jsonl', 'dataset_sha256' => 'a' * 64, 'eval_dataset' => 'test.jsonl', 'eval_dataset_sha256' => 'b' * 64,
+      'earlier_runs' => [{'dataset' => 'old.jsonl'}], 'epochs' => 3
+    }
+    metadata = {'base_model' => 'Qwen/Qwen2.5-Coder-0.5B', 'base_model_revision' => 'c' * 40, 'training' => training, 'evaluations' => [{'dataset' => 'test.jsonl', 'passed' => 1}]}
+    write_json('rpeft_metadata.json', metadata)
+    uploaded = lambda { |**options|
+      found = nil
+      @backend.stub(:push_to_hub, ->(config) { found = JSON.parse(File.read(File.join(config['path'], 'rpeft_metadata.json'))) and {'url' => 'url'} }) do
+        RPEFT::Hub.push(@dir, 'koic/ruby-lora', **options)
+      end
+      found
+    }
+
+    assert_equal metadata.except('evaluations').merge('training' => {'earlier_runs' => nil, 'epochs' => 3}), uploaded.call
+    assert_equal metadata, uploaded.call(provenance: true)
+    assert_raises(RPEFT::ConfigurationError) do
+      uploaded.call(provenance: nil)
+    end
+
+    write_json('rpeft_metadata.json', metadata.merge('training' => {'epochs' => 3}))
+
+    refute_includes uploaded.call, 'evaluations'
+  end
+
   def test_uploads_no_copy_that_lacks_a_file
     write_json('rpeft_metadata.json', 'training' => {'dataset' => 'train.jsonl'})
     FileUtils.stub(:copy_file, nil) do

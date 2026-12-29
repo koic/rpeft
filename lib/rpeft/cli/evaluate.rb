@@ -5,8 +5,8 @@ module RPEFT
     # @api private
     class Evaluate < Command
       # Of the adapter's own model, which Ollama has chosen for one of its models.
-      ADAPTER_OPTIONS = %i(model device).freeze
-      PASSTHROUGH_OPTIONS = %i(max_new_tokens limit device).freeze
+      ADAPTER_OPTIONS = %i(model device record provenance).freeze
+      PASSTHROUGH_OPTIONS = %i(max_new_tokens limit device record provenance).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
       BROKEN_SHOWN = 20
       # Apart from 1, so that a script can tell an adapter that is worse from an evaluation that did not run.
@@ -44,6 +44,12 @@ module RPEFT
           o.on('--fail-if-worse', 'Exit with 3 if fewer questions are answered rightly than in --against') do
             options[:fail_if_worse] = true
           end
+          o.on('--record', 'Add the scores to the metadata of the adapter, which rpeft lora show shows') do
+            options[:record] = true
+          end
+          o.on('--provenance', 'With --record, add the file name and SHA-256 digest of the dataset too') do
+            options[:provenance] = true
+          end
           o.on('--output FILE', 'Write every example and its answers to this new file as JSONL') do |v|
             options[:output] = v
           end
@@ -55,6 +61,7 @@ module RPEFT
       end
 
       def usage_violation(options)
+        return '--provenance needs --record' if options[:provenance] && !options[:record]
         return '--fail-if-worse needs --against' if options[:fail_if_worse] && !options[:against]
         return unless options[:ollama]
         return '--ollama cannot be combined with --adapter' if options[:adapter]
@@ -64,6 +71,10 @@ module RPEFT
       end
 
       def execute(options)
+        if options[:record] && LoRA::HubAdapter.id?(options[:adapter])
+          raise ConfigurationError, "--record needs an adapter in a directory of yours, and #{options[:adapter]} is on the Hugging Face Hub"
+        end
+
         # Both checked now so that a wrong path fails before the model loads. The file is created only once there is an
         # answer to write, so a failure before that leaves none behind.
         earlier = options[:against] && Evaluation::Saved.read(options[:against], options[:ollama] ? :answer : :fine_tuned)
@@ -81,6 +92,7 @@ module RPEFT
         options[:ollama] ? report_ollama(evaluation, options) : report(evaluation, options)
         comparison = evaluation.compare_answers(earlier) if earlier
         report_comparison(comparison) if comparison
+        @out.puts "Scores recorded in #{Evaluation::Saved.one_line(options[:adapter])}" if options[:record]
         @out.puts "Answers saved to #{Evaluation::Saved.one_line(output)}" if output
         return 0 unless options[:fail_if_worse] && comparison.worse?
 

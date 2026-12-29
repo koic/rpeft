@@ -6,6 +6,7 @@ require_relative 'cli/training_options'
 require_relative 'cli/lora_train'
 require_relative 'cli/lora_search'
 require_relative 'cli/lora_merge'
+require_relative 'cli/lora_show'
 require_relative 'cli/generation_options'
 require_relative 'cli/generate'
 require_relative 'cli/chat'
@@ -26,6 +27,7 @@ module RPEFT
         lora train     Fine-tune a base model with LoRA
         lora search    Train with several values of some options and keep the best adapter
         lora merge     Merge a LoRA adapter into its base model
+        lora show      Show what a LoRA adapter was trained on and how it scored, or how it differs from another
         generate       Generate text from a base or fine-tuned model
         chat           Chat with a base or fine-tuned model
         evaluate       Score a LoRA adapter against its base model, or a model in Ollama, on a dataset
@@ -46,6 +48,7 @@ module RPEFT
         train   Fine-tune a base model with LoRA
         search  Train with several values of some options and keep the best adapter
         merge   Merge a LoRA adapter into its base model
+        show    Show what a LoRA adapter was trained on and how it scored, or how it differs from another
     USAGE
 
     EXPORT_USAGE = <<~USAGE
@@ -91,6 +94,7 @@ module RPEFT
         when 'train' then LoRATrain.run(rest, out: out, err: err)
         when 'search' then LoRASearch.run(rest, out: out, err: err)
         when 'merge' then LoRAMerge.run(rest, out: out, err: err)
+        when 'show' then LoRAShow.run(rest, out: out, err: err)
         when nil, 'help', '--help', '-h'
           out.puts LORA_USAGE
           0

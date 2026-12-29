@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'fileutils'
 require 'json'
 require 'tmpdir'
@@ -146,6 +147,39 @@ module RPEFT
       dup.relocated(copied)
     end
 
+    # @api private
+    #
+    # The SHA-256 of the file as it was given, or of the JSONL made of records from Ruby. The backend reads a text or
+    # messages file itself, at every run, so theirs is taken anew for each; that of an instruction file belongs to the copy
+    # made of it, which stays as it is, but for what comes after the limit, which is read only here.
+    def sha256
+      return Digest::SHA256.file(path).hexdigest unless @digest
+
+      @sha256 ||= File.open(@source_path) { |source|
+        # The rest of another file would make a digest of neither.
+        raise DatasetError, "dataset file has changed since it was read: #{@source_path}" unless version(source) == @version
+
+        # A copy, as #copy_to shares the digest, and a read may be interrupted.
+        digest = @digest.dup
+        source.seek(@digested)
+        while (block = source.read(1024 * 1024))
+          digest << block
+        end
+        digest.hexdigest
+      }
+    rescue SystemCallError => e
+      raise DatasetError, "dataset file cannot be read: #{path} (#{e.class.new.message})"
+    end
+
+    # @api private
+    #
+    # Whether this is still the digest, as the backend reads a text or messages file on its own, after the digest was taken.
+    def sha256?(digest)
+      sha256 == digest
+    rescue DatasetError
+      false
+    end
+
     # Removes the temporary copies this dataset wrote for the backend. The source file is left alone.
     def discard
       @temporary_dirs.each do |dir|
@@ -210,26 +244,43 @@ module RPEFT
       dir = Dir.mktmpdir('rpeft-dataset-')
       @temporary_dirs << dir
       normalized = File.join(dir, File.basename(source_path))
+      @digest = Digest::SHA256.new
+      @source_path = source_path
 
-      File.open(normalized, 'w') do |out|
-        written = 0
-        File.foreach(source_path).with_index(1) do |line, lineno|
-          next if self.class.blank?(line)
-          raise DatasetError, "line #{lineno}: dataset is not valid UTF-8: #{source_path}" unless line.valid_encoding?
-
-          record = parse_line(line, source_path)
-          prompt, completion = render_instruction(record, lineno, source_path)
-
-          out.puts JSON.generate('prompt' => prompt, 'completion' => completion)
-          written += 1
-          break if @limit && written >= @limit
+      File.open(source_path) do |source|
+        File.open(normalized, 'w') do |out|
+          write_examples(source, out, source_path)
         end
+        # A file read whole is what it was then, whatever is added to it later.
+        source.eof? ? @sha256 = @digest.hexdigest : @digested = source.pos
+        @version = version(source)
       end
 
       completed = true
       normalized
     ensure
       discard unless completed
+    end
+
+    def version(file)
+      stat = file.stat
+      [stat.dev, stat.ino, stat.size, stat.mtime]
+    end
+
+    def write_examples(source, out, source_path)
+      written = 0
+      source.each_line.with_index(1) do |line, lineno|
+        @digest << line
+        next if self.class.blank?(line)
+        raise DatasetError, "line #{lineno}: dataset is not valid UTF-8: #{source_path}" unless line.valid_encoding?
+
+        record = parse_line(line, source_path)
+        prompt, completion = render_instruction(record, lineno, source_path)
+
+        out.puts JSON.generate('prompt' => prompt, 'completion' => completion)
+        written += 1
+        break if @limit && written >= @limit
+      end
     end
 
     def render_instruction(record, lineno, source_path)

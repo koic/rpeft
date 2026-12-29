@@ -1,7 +1,7 @@
 import gc
 import json
 
-from . import _chat, _data, _device, _generate
+from . import _chat, _data, _device, _generate, _models
 from ._errors import BackendError, stage
 
 # What on_example returns to end the evaluation early.
@@ -20,6 +20,7 @@ def evaluate(config, on_example):
     model = None
     try:
         _check_base_weights_untouched(config["adapter_path"])
+        config = dict(config, revision=_models.commit(config["model"]))
         tokenizer, model = _generate.load(config, device, resolved["dtype"])
         examples = _examples(tokenizer, model, config)
         generation_options = _generate.options(tokenizer, {"max_new_tokens": config["max_new_tokens"]})
@@ -43,7 +44,7 @@ def evaluate(config, on_example):
             if on_example(json.dumps(entry)) == STOP:
                 break
 
-        return {"examples": evaluated, "device": device}
+        return {"examples": evaluated, "device": device, "base_model_revision": config["revision"]}
     finally:
         model = None
         gc.collect()

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- An adapter records the commit of its base model, the number of examples it was trained on, and the runs before it if it was trained further. With `provenance: true` (`rpeft lora train --provenance`) it also records the file names and SHA-256 digests of its datasets. `push_to_hub` leaves out what tells of the datasets, the runs before, and the scores unless `provenance: true` (`rpeft push --provenance`) is given
+- `rpeft lora show` shows what an adapter was trained on, and with `--against` what differs from another, as `RPEFT::LoRA::Adapter#differences` does
+- `evaluate` of an adapter takes `record: true` (`rpeft evaluate --record`) to add its scores to the metadata of the adapter
+
+### Changed
+
+- The file name of the dataset is no longer recorded in `rpeft_metadata.json` unless `provenance: true` is given, as the name goes wherever the adapter's directory does. That of an adapter trained before stays in its file
+
 ## 0.21.0 (2027-01-01)
 
 Training with the defaults now gives another, larger adapter, which answered more questions rightly in all of 22 comparisons on two tasks with three models. Give `target_modules: nil` where the memory only just sufficed, or to go on with a run begun before.

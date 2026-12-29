@@ -57,6 +57,9 @@ module RPEFT
         parser.on('--quantization TYPE', Quantization::TYPES.map(&:to_s), 'Load the base model quantized, in nf4 (4-bit, needs bitsandbytes)') do |v|
           options[:quantization] = v.to_sym
         end
+        parser.on('--provenance', 'Record the file names and SHA-256 digests of the datasets in the adapter') do
+          options[:provenance] = true
+        end
         parser.on('--device DEVICE', DEVICES, 'auto, cuda, mps, or cpu (default: auto)') do |v|
           options[:device] = v.to_sym
         end

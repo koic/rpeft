@@ -40,7 +40,7 @@ class TestLoRAContinue < RPEFTTest
 
     assert_equal [@source, {}], further.values_at('adapter_path', 'lora')
     assert_nil anew['adapter_path']
-    differing = %w(adapter_path lora dataset_path output_dir)
+    differing = %w(adapter_path lora dataset_path output_dir provenance)
 
     assert_equal anew.except(*differing), further.except(*differing)
   end

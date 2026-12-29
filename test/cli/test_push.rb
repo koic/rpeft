@@ -32,6 +32,24 @@ class TestCLIPush < RPEFTTest
     refute @backend.calls.last.last['private']
   end
 
+  def test_uploads_the_provenance_of_an_adapter_only_when_asked
+    metadata = {'base_model' => 'Qwen/Qwen2.5-Coder-0.5B', 'training' => {'dataset' => 'train.jsonl'}}
+    File.write(File.join(@dir, 'rpeft_metadata.json'), JSON.generate(metadata))
+    {[] => {}, %w(--provenance) => {'dataset' => 'train.jsonl'}}.each do |options, training|
+      found = nil
+      @backend.stub(:push_to_hub, ->(config) { found = JSON.parse(File.read(File.join(config['path'], 'rpeft_metadata.json'))) and {'url' => 'url'} }) do
+        run_cli(['push', '--adapter', @dir, '--repo', 'koic/ruby-lora', *options])
+      end
+
+      assert_equal training, found['training'], options.inspect
+    end
+
+    status, _out, err = run_cli(['push', '--model', @dir, '--repo', 'koic/ruby-lora', '--provenance'])
+
+    assert_equal 2, status
+    assert_includes err, '--provenance is of an adapter'
+  end
+
   def test_pushes_a_local_adapter_alone
     status, _out, err = run_cli(['push', '--adapter', 'someone/ruby-lora', '--repo', 'koic/ruby-lora'])
 

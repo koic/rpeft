@@ -8,7 +8,7 @@ module RPEFT
 
       PASSTHROUGH_OPTIONS = %i(
         rank alpha dropout target_modules epochs batch_size gradient_accumulation_steps gradient_checkpointing learning_rate seed max_length train_on_prompt quantization device
-        eval_dataset eval_split early_stopping_patience
+        eval_dataset eval_split early_stopping_patience provenance
       ).freeze
       REQUIRED_OPTIONS = %i(model dataset output).freeze
       DRY_RUN_REQUIRED_OPTIONS = %i(model dataset).freeze

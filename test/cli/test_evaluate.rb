@@ -145,6 +145,36 @@ class TestCLIEvaluate < RPEFTTest
     assert_equal "rpeft: example 1: \\x1B[2Jbad\n", err
   end
 
+  def test_records_the_scores_in_the_adapter
+    status, out, = evaluate('--record')
+
+    assert_equal 0, status
+    assert_equal "Scores recorded in #{@adapter_dir}\n", out.lines.last
+    entry = JSON.parse(File.read(File.join(@adapter_dir, 'rpeft_metadata.json')))['evaluations'].last
+
+    assert_equal [false, 2, 1, 2], [entry.key?('dataset'), *entry.values_at('passed', 'baseline_passed', 'examples')]
+
+    evaluate('--record', '--provenance')
+
+    assert_equal 'test.jsonl', JSON.parse(File.read(File.join(@adapter_dir, 'rpeft_metadata.json')))['evaluations'].last['dataset']
+
+    status, _out, err = evaluate('--provenance')
+
+    assert_equal 2, status
+    assert_includes err, '--provenance needs --record'
+  end
+
+  def test_records_no_scores_where_they_would_be_lost
+    status, _out, err = run_cli(['evaluate', '--adapter', 'someone/adapter', '--dataset', @dataset, '--record'])
+
+    assert_equal [1, "rpeft: --record needs an adapter in a directory of yours, and someone/adapter is on the Hugging Face Hub\n"], [status, err]
+    status, _out, err = evaluate_ollama('--record')
+
+    assert_equal 2, status
+    assert_includes err, '--record cannot be combined with --ollama'
+    assert_empty @backend.calls
+  end
+
   def test_compares_with_an_earlier_evaluation
     earlier = File.join(@workdir, 'earlier.jsonl')
     later = File.join(@workdir, 'later.jsonl')

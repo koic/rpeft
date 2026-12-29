@@ -3,7 +3,7 @@ import json
 import os
 import shutil
 
-from . import _accumulation, _chat, _checkpointing, _continue, _data, _device, _early_stopping, _models, _seed
+from . import _accumulation, _chat, _checkpointing, _continue, _data, _device, _early_stopping, _models, _provenance, _seed
 from ._errors import BackendError, stage
 
 # What on_progress returns to end the run early.
@@ -29,12 +29,14 @@ def train_lora(config, on_progress=None):
             config = dict(config, lora=lora)
         # Loading draws the weights a checkpoint lacks, such as an output layer it was saved without.
         _seed.settle(_seed.of(config))
+        revision = _models.commit(config["base_model"])
         tokenizer, model = _models.load_tokenizer_and_model(
             config["base_model"],
             dtype=dtype,
             device=device,
             trust_remote_code=config.get("trust_remote_code", False),
             quantization=config.get("quantization"),
+            revision=revision,
         )
         # As the model was loaded, which is what generation with the adapter must load it as again. A checkpoint saved
         # quantized loads so without quantization:, and is prepared and recorded as if it had been asked for.
@@ -89,11 +91,14 @@ def train_lora(config, on_progress=None):
             stopping = _early_stopping.early_stopping(model, patience) if patience is not None else None
             if stopping is not None:
                 trainer.add_callback(stopping)
-            if config.get("save_strategy", "no") != "no":
-                trainer.add_callback(_seed.record(_seed.of(config)))
             resume = _resume_point(config)
             _seed.refuse_other(resume, _seed.of(config))
             _refuse_other_layers(resume, model)
+            provenance = dict(config.get("provenance") or {}, base_model_revision=revision)
+            unknown = _provenance.unknown(resume, provenance)
+            if config.get("save_strategy", "no") != "no":
+                trainer.add_callback(_seed.record(_seed.of(config)))
+                trainer.add_callback(_provenance.record(provenance, unknown))
             metrics = trainer.train(resume_from_checkpoint=resume).metrics
             if progress is not None and progress.stopped:
                 # Nothing is saved: an adapter cut short is not the one that was asked for.
@@ -124,6 +129,8 @@ def train_lora(config, on_progress=None):
         )
         result["history"] = history
         result["quantization"] = quantization
+        result["base_model_revision"] = revision
+        result["unknown_provenance"] = unknown
         result["eval_examples"] = len(eval_dataset) if eval_dataset is not None else None
         result["completed_epochs"] = completed_epochs
         result["gradient_accumulation_steps"] = accumulation

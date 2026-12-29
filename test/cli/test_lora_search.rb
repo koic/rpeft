@@ -62,6 +62,19 @@ class TestCLILoRASearch < RPEFTTest
     assert_equal([[4, 8.0], [8, 8.0], [4, 16.0], [8, 16.0]], payloads.map { |sent| sent['lora'].values_at('r', 'alpha') })
   end
 
+  def test_records_what_tells_of_the_data_only_when_asked
+    search('--rank', '4,8')
+
+    refute_match(/train\.jsonl|sha256/, File.read(File.join(@output, 'rpeft_metadata.json')))
+
+    FileUtils.rm_rf(@output)
+    search('--rank', '4,8', '--provenance')
+
+    assert_equal ['train.jsonl', Digest::SHA256.file(@dataset).hexdigest],
+                 JSON.parse(File.read(File.join(@output, 'rpeft_metadata.json')))['training'].values_at('dataset', 'dataset_sha256')
+    assert_equal(2, payloads.last(2).count { |sent| sent['provenance'].key?('dataset_sha256') })
+  end
+
   def test_passes_the_other_options_to_every_run
     validation = File.join(@workdir, 'validation.jsonl')
     File.write(validation, %({"text":"c"}\n))

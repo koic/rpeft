@@ -43,6 +43,7 @@ def load(config, device, dtype):
         device=device,
         trust_remote_code=config.get("trust_remote_code", False),
         quantization=config.get("quantization"),
+        revision=config.get("revision"),
     )
 
     adapter_path = config.get("adapter_path")
