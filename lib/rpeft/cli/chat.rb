@@ -72,7 +72,7 @@ module RPEFT
       rescue GenerationError => e
         raise unless interactive?
 
-        @err.puts "rpeft: #{printable(e.message)}"
+        tell_error(e.message)
       end
 
       def read_line

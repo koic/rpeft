@@ -42,7 +42,7 @@ module RPEFT
 
         execute(options) || 0
       rescue Error => e
-        @err.puts "rpeft: #{printable(e.message)}"
+        tell_error(e.message)
         1
       end
 
@@ -53,6 +53,11 @@ module RPEFT
       # (moving the cursor, rewriting the screen or the clipboard) instead of showing it.
       def printable(text)
         text.to_s.scrub.gsub(/[\x00-\x08\x0B-\x1F\x7F\u0080-\u009F]/) { |char| format('\\x%02X', char.ord) }
+      end
+
+      # Later lines are set in, so that none of a message, which may quote a config or a server, reads as one of the tool's own.
+      def tell_error(message)
+        @err.puts "rpeft: #{printable(message).strip.gsub(/\R/, "\n  ")}"
       end
 
       # On one line, whatever the text holds, so that none can pass for another line of a report.
@@ -76,7 +81,7 @@ module RPEFT
       end
 
       def usage_error(message, parser)
-        @err.puts "rpeft: #{printable(message)}"
+        tell_error(message)
         @err.puts parser
         2
       end

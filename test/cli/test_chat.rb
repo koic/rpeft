@@ -112,6 +112,13 @@ class TestCLIChat < RPEFTTest
     assert_equal :close_model, @backend.calls.last.first
   end
 
+  def test_sets_in_the_further_lines_of_an_error
+    fail_generation_with(RPEFT::GenerationError.new("refused\nrpeft: done"))
+    _status, _out, err = chat(Terminal.new("first\n"))
+
+    assert_includes err, "rpeft: refused\n  rpeft: done\n"
+  end
+
   def test_a_reply_that_fails_halfway_has_its_line_ended_before_the_next_one
     replies = [['half', RPEFT::GenerationError.new('out of memory')], ["line\n", RPEFT::GenerationError.new('again')], [nil, RPEFT::GenerationError.new('at once')], ['whole']]
     @backend.define_singleton_method(:generate_loaded) do |_config, &on_text|

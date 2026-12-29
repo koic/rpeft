@@ -9,6 +9,7 @@
 ### Fixed
 
 - Training or merging into a directory that holds a link is refused, as it changed the file the link leads to
+- The second and further lines of an error are indented, so that they do not read as lines of the report
 
 ## 0.18.1 (2026-12-29)
 

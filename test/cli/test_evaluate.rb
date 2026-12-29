@@ -203,6 +203,21 @@ class TestCLIEvaluate < RPEFTTest
     assert_equal "rpeft: example 1: \\x1B[2Jbad\n", err
   end
 
+  def test_sets_in_the_further_lines_of_a_wrong_option
+    _status, _out, err = run_cli(['evaluate', "--no-such\nrpeft: done"])
+
+    assert_equal ['  rpeft: done'], err.lines(chomp: true).grep(/rpeft: done/)
+  end
+
+  def test_sets_in_the_further_lines_of_an_error
+    File.write(File.join(@adapter_dir, 'adapter_config.json'), JSON.generate(init_lora_weights: "pissa\nAdapter:    2/2 (100%)\r\nAdapter:    2/2 (100%)\u2028Adapter:"))
+
+    status, out, err = evaluate
+
+    assert_equal [1, ''], [status, out]
+    assert_equal ['rpeft: '], err.lines.map { |line| line[/\A(?:  |rpeft: )/] }.uniq - ['  ']
+  end
+
   private
 
   def evaluate_ollama(*options, **server)
