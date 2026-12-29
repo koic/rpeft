@@ -74,6 +74,22 @@ class TestGGUFIntegration < Minitest::Test
     end
   end
 
+  # Its weights are random, so sampling would hardly write the same twenty tokens twice.
+  def test_ollama_gives_the_same_question_the_same_answer
+    skip('install Ollama to run the Ollama export test') unless RPEFT::Ollama.tools['ollama']
+
+    model = merged_model('instruction', [{instruction: QUESTION, output: 'A language.'}], base: loadable_model)
+    registered(model) do |name, modelfile|
+      assert_includes modelfile, 'PARAMETER temperature 0'
+      answers = Array.new(3) { ask('/api/generate', model: name, prompt: QUESTION, options: {num_predict: 20}).fetch('response') }
+      sampled = Array.new(3) { ask('/api/generate', model: name, prompt: QUESTION, options: {num_predict: 20, temperature: 0.8}).fetch('response') }
+
+      refute_empty answers.first
+      assert_equal 1, answers.uniq.size
+      assert_operator sampled.uniq.size, :>, 1, 'a request can still ask for varied answers'
+    end
+  end
+
   private
 
   def merged_model(name = 'text', records = [{text: 'Ruby is fun.'}, {text: 'Gems are libraries.'}], base: TINY_MODEL)
@@ -112,13 +128,17 @@ class TestGGUFIntegration < Minitest::Test
   end
 
   def rendered(path, **request)
+    body = ask(path, **request, _debug_render_only: true)
+    body.dig('_debug_info', 'rendered_template') || flunk("Ollama rendered no prompt: #{body}")
+  end
+
+  def ask(path, **request)
     # The server the ollama command talks to.
     host = ENV.fetch('OLLAMA_HOST', 'localhost')
     host = "http://#{host}#{':11434' unless host.match?(/:\d+\z/)}" unless host.include?('://')
-    uri = URI("#{host}#{path}")
-    response = Net::HTTP.post(uri, request.merge(stream: false, _debug_render_only: true).to_json, 'Content-Type' => 'application/json')
-    body = JSON.parse(response.body)
-    body.dig('_debug_info', 'rendered_template') || flunk("Ollama rendered no prompt: #{body}")
+
+    response = Net::HTTP.post(URI("#{host}#{path}"), request.merge(stream: false).to_json, 'Content-Type' => 'application/json')
+    JSON.parse(response.body)
   end
 
   def trained_instruction(input)

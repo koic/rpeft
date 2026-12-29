@@ -12,6 +12,9 @@ module RPEFT
   # - instruction: the prompt is put under the headings the dataset trained on, so `ollama run` takes the bare
   #   instruction
   # - messages: the chat template shapes the prompt, and the token that ends a turn in it stops generation
+  #
+  # In each, the most likely token is taken at every step, as RPEFT does unless told otherwise: Ollama samples by default,
+  # and would answer the same question differently from one time to the next.
   module Ollama
     EXECUTABLE = 'ollama'
 
@@ -114,6 +117,7 @@ module RPEFT
         lines = ['FROM ./model.gguf']
         lines << %(TEMPLATE """#{template}""") if template
         lines << %(PARAMETER stop "#{stop}") if stop
+        lines << 'PARAMETER temperature 0'
 
         "#{lines.join("\n")}\n"
       end

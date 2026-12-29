@@ -45,7 +45,7 @@ class TestOllama < RPEFTTest
 
     create = @commands.last
     assert_equal [@ollama, 'create', 'ruby-model', '-f'], create.first(4)
-    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER temperature 0\n), @modelfiles.last
     # The chat template is left out of the GGUF file, or Ollama would wrap every prompt in it.
     assert(@commands.any? { |argv| argv.include?('--remove-metadata') })
     refute(@backend.calls.any? { |name, _config| name == :chat_format })
@@ -56,7 +56,7 @@ class TestOllama < RPEFTTest
 
     export
 
-    assert_equal %(FROM ./model.gguf\nTEMPLATE """### Instruction:\n{{ .Prompt }}\n\n### Response:\n"""\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nTEMPLATE """### Instruction:\n{{ .Prompt }}\n\n### Response:\n"""\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   def test_keeps_the_chat_template_and_stops_on_the_end_of_a_turn_for_a_chat_model
@@ -64,7 +64,7 @@ class TestOllama < RPEFTTest
 
     export
 
-    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\nPARAMETER temperature 0\n), @modelfiles.last
     refute(@commands.any? { |argv| argv.include?('--remove-metadata') })
     assert_equal [[:chat_format, {'model' => @model_dir}]], @backend.calls
   end
@@ -86,7 +86,7 @@ class TestOllama < RPEFTTest
 
     export
 
-    assert_equal "FROM ./model.gguf\n", @modelfiles.last
+    assert_equal "FROM ./model.gguf\nPARAMETER temperature 0\n", @modelfiles.last
   end
 
   def test_refuses_a_chat_model_without_a_chat_template
@@ -107,7 +107,7 @@ class TestOllama < RPEFTTest
 
     export(chat_template: false)
 
-    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   def test_an_explicit_false_passes_prompts_through_whatever_the_recorded_dataset_format
@@ -116,7 +116,7 @@ class TestOllama < RPEFTTest
 
       export(chat_template: false)
 
-      assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\n), @modelfiles.last, dataset_format
+      assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER temperature 0\n), @modelfiles.last, dataset_format
     end
   end
 
@@ -125,7 +125,7 @@ class TestOllama < RPEFTTest
 
     export(chat_template: true)
 
-    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   # The names are those Ollama 0.33.1 was seen to take and refuse in `ollama create`.
@@ -319,7 +319,7 @@ class TestOllama < RPEFTTest
 
     assert_match(/registered ruby-model with Ollama, but could not keep its files/, error.message)
     assert_equal 'precious', File.read(victim)
-    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   def test_refuses_an_output_dir_that_is_not_empty

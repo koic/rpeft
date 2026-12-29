@@ -739,6 +739,9 @@ How to ask the model depends on the format of the dataset it was trained on:
 | `instruction` | The instruction alone                    | `ollama run ruby-model 'Explain what Array#map does'`      |
 | `messages`    | A chat                                   | `ollama run ruby-model`, or Ollama's chat API              |
 
+The same question gets the same answer every time, as with `#generate`: the model is registered with `temperature 0`, where Ollama samples by default. For varied answers, give another
+`temperature` with a request to Ollama's API, or by `/set parameter temperature 0.8` in `ollama run`.
+
 For an instruction with an `input`, put the input under its heading: `$'Add the numbers\n\n### Input:\n1 and 2'`.
 
 Registering a name Ollama already has is an error. To register a model again after retraining it, pass `replace: true`:

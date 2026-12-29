@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A model registered with Ollama (`export_to_ollama`, `rpeft export ollama`) takes the most likely answer, as RPEFT does. It was left to Ollama's default, which samples.
+  `replace: true` (`--replace`) registers a model again
+
 ## 0.18.0 (2026-12-28)
 
 Fine-tuning can now be done from the command line at every step, from checking a dataset to shipping the model, as the search of the options has a command too.

@@ -47,7 +47,7 @@ class TestCLIExportOllama < RPEFTTest
     assert_equal 0, status
     assert_equal "Registered with Ollama as ruby-model\nChat with it: ollama run ruby-model\n", out
     assert_equal [@ollama, 'create', 'ruby-model', '-f'], @commands.last.first(4)
-    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nPARAMETER stop "<|im_end|>"\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   def test_says_how_to_prompt_a_model_by_the_format_it_was_trained_on
@@ -71,7 +71,7 @@ class TestCLIExportOllama < RPEFTTest
     _status, out, = run_export('--no-chat-template')
 
     assert_includes out, "Prompt it as in its training data: ollama run ruby-model 'PROMPT'"
-    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\n), @modelfiles.last
+    assert_equal %(FROM ./model.gguf\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER temperature 0\n), @modelfiles.last
   end
 
   def test_passes_the_quantize_type_and_keeps_the_files_in_an_output_dir
