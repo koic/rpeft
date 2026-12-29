@@ -184,7 +184,7 @@ so scripts can be re-run, while any other existing path is refused.
 ### Stopping at the best epoch
 
 An epoch is one pass over the whole dataset. Too few leave the task unlearned, while after too many the adapter memorizes its examples and gets worse at any other.
-Given examples to evaluate on and a patience, training finds the right number by itself:
+Given examples to evaluate on and a patience, training stops by itself once the loss on them no longer falls:
 
 ```ruby
 adapter = RPEFT::LoRA.train(
@@ -207,6 +207,10 @@ The adapter is evaluated after every epoch on the examples held out. Their valid
 | 12    | 0.8852          | No improvement for the second time in a row: training stops |
 
 The adapter returned is that of epoch 10, not of the last one. A patience of 2 or 3 is a good start, as a single worse epoch may be chance.
+
+The lowest loss does not always mean the most right answers. Where a question has one right answer, such as a category or JSON, the answers can go on improving for epochs after the loss was at its lowest.
+We trained `Qwen/Qwen2.5-Coder-0.5B` on 100 and 1,000 examples of two such tasks. In 8 of 10 runs, the adapter after 12 epochs answered more of 300 test questions rightly than the one chosen with a patience of 2.
+For such a task, start with 10 epochs without a patience for up to about a thousand examples, then try more and fewer and compare the adapters with [`#evaluate`](#evaluation). With 10,000 examples, the default of 3 did well.
 
 - `eval_dataset:` takes a dataset of your own instead of `eval_split:`. Prefer it when the examples to evaluate on should be picked by hand or scored with [`#evaluate`](#evaluation) afterwards,
   or when near-duplicates, such as rephrased questions, must not end up on both sides
@@ -395,7 +399,7 @@ is refused, since disabling it does not give the base model back.
 | `alpha:`                       | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                                    |
 | `dropout:`                     | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                                  |
 | `target_modules:`              | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults                |
-| `epochs:`                      | `3`     | Training epochs. Tens of examples need 10 or more, best with `early_stopping_patience:`                |
+| `epochs:`                      | `3`     | Training epochs. Up to about a thousand examples need [about 10](#stopping-at-the-best-epoch)          |
 | `batch_size:`                  | `4`     | Per-device batch size                                                                                  |
 | `gradient_accumulation_steps:` | `1`     | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
 | `gradient_checkpointing:`      | `nil`   | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
