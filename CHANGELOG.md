@@ -6,6 +6,10 @@
 
 - `RPEFT::Ollama.evaluate` and `rpeft evaluate --ollama` score a model as Ollama runs it, merged and quantized, on the dataset its adapter is evaluated on
 
+### Changed
+
+- `push_to_hub` (`rpeft push`) leaves the file name of the dataset out of the `rpeft_metadata.json` it uploads, and refuses a directory that holds a `.jsonl` file, such as the answers of an evaluation. Move it out of the directory to push
+
 ### Fixed
 
 - Training or merging into a directory that holds a link is refused, as it changed the file the link leads to

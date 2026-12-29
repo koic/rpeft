@@ -69,6 +69,55 @@ class TestHub < RPEFTTest
     assert_empty @backend.calls
   end
 
+  def test_leaves_the_name_of_the_dataset_out
+    metadata = {'base_model' => 'Qwen/Qwen2.5-Coder-0.5B', 'training' => {'dataset' => 'acme-customers.jsonl', 'epochs' => 3}}
+    write_json('rpeft_metadata.json', metadata)
+    FileUtils.mkdir_p(File.join(@dir, 'more'))
+    write_json('more/rpeft_metadata.json', metadata)
+    File.write(File.join(@dir, '.env'), 'secret')
+    uploaded = nil
+    push = lambda { |config|
+      path = config['path']
+      files = Dir.glob('**/*', File::FNM_DOTMATCH, base: path).select { |name| File.file?(File.join(path, name)) }
+      uploaded = [path, files.to_h { |name| [name, File.read(File.join(path, name))] }]
+      {'url' => 'https://huggingface.co/koic/ruby-lora'}
+    }
+    @backend.stub(:push_to_hub, push) do
+      assert_equal 'https://huggingface.co/koic/ruby-lora', RPEFT::Hub.push(@dir, 'koic/ruby-lora')
+    end
+    path, files = uploaded
+
+    assert_equal %w(adapter_config.json adapter_model.safetensors more/rpeft_metadata.json rpeft_metadata.json), files.keys.sort
+    assert_equal 'weights', files['adapter_model.safetensors']
+    %w(rpeft_metadata.json more/rpeft_metadata.json).each do |name|
+      assert_equal({'base_model' => 'Qwen/Qwen2.5-Coder-0.5B', 'training' => {'epochs' => 3}}, JSON.parse(files[name]))
+      assert_equal metadata, JSON.parse(File.read(File.join(@dir, name))), 'the adapter here keeps it'
+    end
+    refute_path_exists path
+  end
+
+  # A disk that tells names apart by case is needed for two such names, so the copy is made to lose one.
+  def test_uploads_no_copy_that_lacks_a_file
+    write_json('rpeft_metadata.json', 'training' => {'dataset' => 'train.jsonl'})
+    FileUtils.stub(:copy_file, nil) do
+      assert_match(/takes for the same/, assert_raises(RPEFT::ConfigurationError) { RPEFT::Hub.push(@dir, 'koic/ruby-lora') }.message)
+    end
+    assert_empty @backend.calls
+  end
+
+  def test_refuses_the_examples_of_a_dataset
+    %w(answers.jsonl more/TRAIN.JSONL).each do |name|
+      path = File.join(@dir, name)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, '{}')
+      error = assert_raises(RPEFT::ConfigurationError, name) { RPEFT::Hub.push(@dir, 'koic/ruby-lora') }
+
+      assert_match(/#{Regexp.escape(name)}, whose examples the upload would publish/, error.message)
+      File.delete(path)
+    end
+    assert_empty @backend.calls
+  end
+
   def test_refuses_a_special_file
     File.mkfifo(File.join(@dir, 'pipe'))
 

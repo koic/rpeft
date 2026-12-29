@@ -31,7 +31,9 @@ module RPEFT
         refuse_unsafe_entries(dir)
         refuse_local_base_model(dir)
 
-        RPEFT.backend.push_to_hub('path' => dir, 'repo_id' => repo_id, 'private' => private).fetch('url')
+        without_dataset_names(dir) do |path|
+          RPEFT.backend.push_to_hub('path' => path, 'repo_id' => repo_id, 'private' => private).fetch('url')
+        end
       end
 
       private
@@ -70,7 +72,48 @@ module RPEFT
           raise ConfigurationError, "#{dir} holds #{name}, a link, whose target the upload would publish" if stat.symlink?
           raise ConfigurationError, "#{dir} holds #{name}, which is not a regular file" unless stat.file? || stat.directory?
           raise ConfigurationError, "#{dir} holds #{name}, a hard link that may share another file's contents" if stat.file? && stat.nlink > 1
+          # What a dataset is kept in, and the answers of an evaluation, which repeat one. No part of a model is.
+          raise ConfigurationError, "#{dir} holds #{name}, whose examples the upload would publish; move it out of the directory" if name.match?(/\.jsonl\z/i)
         end
+      end
+
+      # The metadata names the file an adapter was trained on, which is of use here and may tell others whose data it is. Yields
+      # dir, or a copy of what is uploaded of it with the names left out.
+      def without_dataset_names(dir)
+        root = File.realpath(dir)
+        files = visible_files(root)
+        named = files.filter_map { |name|
+          next unless File.basename(name) == Model::METADATA_FILE
+
+          metadata = JSON.parse(File.read(File.join(root, name)))
+          [name, metadata] if metadata.is_a?(Hash) && metadata['training'].is_a?(Hash) && metadata['training']['dataset']
+        }.to_h
+        return yield(dir) if named.empty?
+
+        Directory.staging('rpeft-upload-', Dir.tmpdir) do |copy|
+          files.each do |name|
+            FileUtils.mkdir_p(File.dirname(File.join(copy, name)))
+            if named.key?(name)
+              metadata = named[name].merge('training' => named[name]['training'].except('dataset'))
+              File.write(File.join(copy, name), "#{JSON.pretty_generate(metadata)}\n")
+            else
+              FileUtils.copy_file(File.join(root, name), File.join(copy, name))
+            end
+          end
+          # As where names that differ in case alone are one.
+          raise ConfigurationError, "#{dir} holds names that the disk of #{Dir.tmpdir} takes for the same; rename them" unless visible_files(copy).sort == files.sort
+
+          yield copy
+        end
+      end
+
+      def visible_files(root)
+        Find.find(root).filter_map { |path|
+          next if path == root
+
+          Find.prune if File.basename(path).start_with?('.')
+          path.delete_prefix("#{root}/") if File.file?(path)
+        }
       end
 
       # A base model given as a local path is recorded as that path, which names nothing on the Hub and

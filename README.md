@@ -785,7 +785,7 @@ A model that Ollama runs in its cloud is refused, as even a server on this machi
 ### Sharing on the Hugging Face Hub
 
 Training writes a model card (`README.md`) into the adapter, in place of the template PEFT writes: the metadata the Hub uses to link it to its base model,
-the settings it was trained with, and how to load it. The dataset's file name, the device, and the losses stay in `rpeft_metadata.json`.
+the settings it was trained with, and how to load it. The device and the losses stay in `rpeft_metadata.json`, and so does the dataset's file name, which `push_to_hub` leaves out.
 `adapter.merge` writes one into the merged model as well. Either is under its base model's license, and the dataset's terms may bind it too, which RPEFT cannot know.
 Add `license:` to the adapter's card yourself before making it public; for a merged model, name it when merging:
 
@@ -811,7 +811,8 @@ and a directory holding a link, a hard link, a special file, or a name with cont
 Hidden files and directories, such as `.env`, `.git`, and the checkpoints of an interrupted run, are left out.
 Everything else in the directory is uploaded, so keep nothing there that is not part of the model.
 These checks run before the upload starts, so push only a directory that no one else can write to meanwhile.
-`rpeft_metadata.json` goes too, with the dataset's file name, the training options, and the time and device of the run.
+`rpeft_metadata.json` goes too, with the training options, and the time and device of the run, but without the dataset's file name.
+A directory that holds a `.jsonl` file, such as a dataset or the answers of an evaluation, is refused.
 What a model learned from its dataset goes with it as well, so check the dataset and the base model's license before making a repository public.
 
 An adapter on the Hub loads by its id, as a model does, in the CLI as well (`--adapter your-name/ruby-lora`):
