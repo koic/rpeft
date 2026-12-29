@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'net/http'
 require 'open3'
 require 'rbconfig'
 require_relative 'support/ollama_server'
