@@ -743,6 +743,26 @@ class TestLoRATrain < RPEFTTest
     assert_match(/"text"/, error.message)
   end
 
+  def test_changes_no_file_through_a_link_in_the_output_directory
+    Dir.mktmpdir('rpeft_test') do |dir|
+      other = File.join(dir, 'other.json')
+      output = File.join(dir, 'adapter')
+      %i(symlink link).each do |kind|
+        FileUtils.rm_rf(output)
+        FileUtils.mkdir_p(output)
+        File.write(other, 'keep')
+        File.write(File.join(output, 'adapter_config.json'), '{}')
+        File.public_send(kind, other, File.join(output, 'rpeft_metadata.json'))
+
+        error = assert_raises(RPEFT::ConfigurationError, kind) { RPEFT::LoRA.train(model: 'fake/base', dataset: [{text: 'a'}], output_dir: output, device: :cpu) }
+
+        assert_match(/holds a link/, error.message)
+        assert_equal 'keep', File.read(other)
+      end
+      refute_includes @backend.calls.map(&:first), :train_lora
+    end
+  end
+
   private
 
   def train(**options, &block)

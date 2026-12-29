@@ -197,33 +197,18 @@ class TestLoRAAdapter < RPEFTTest
     refute_includes card, 'license'
   end
 
-  def test_merge_replaces_a_link_left_at_the_model_card_rather_than_writing_through_it
-    merged_dir = File.join(@workdir, 'merged')
-    new_adapter.merge(output_dir: merged_dir)
+  def test_merge_changes_no_file_through_a_link_in_the_output_directory
     elsewhere = File.join(@workdir, 'notes.txt')
-    File.write(elsewhere, 'keep me')
-    FileUtils.rm(File.join(merged_dir, 'README.md'))
-    File.symlink(elsewhere, File.join(merged_dir, 'README.md'))
+    %w(README.md rpeft_metadata.json model.safetensors).product(%i(symlink link)) do |name, kind|
+      merged_dir = File.join(@workdir, "merged-#{name}-#{kind}")
+      new_adapter.merge(output_dir: merged_dir)
+      File.write(elsewhere, 'keep me')
+      FileUtils.rm_f(File.join(merged_dir, name))
+      File.public_send(kind, elsewhere, File.join(merged_dir, name))
 
-    new_adapter.merge(output_dir: merged_dir)
-
-    assert_equal 'keep me', File.read(elsewhere)
-    refute File.symlink?(File.join(merged_dir, 'README.md'))
-    assert_includes File.read(File.join(merged_dir, 'README.md')), 'base_model'
-  end
-
-  def test_merge_replaces_a_hard_link_left_at_the_model_card_rather_than_writing_into_it
-    merged_dir = File.join(@workdir, 'merged')
-    new_adapter.merge(output_dir: merged_dir)
-    elsewhere = File.join(@workdir, 'notes.txt')
-    File.write(elsewhere, 'keep me')
-    FileUtils.rm(File.join(merged_dir, 'README.md'))
-    File.link(elsewhere, File.join(merged_dir, 'README.md'))
-
-    new_adapter.merge(output_dir: merged_dir)
-
-    assert_equal 'keep me', File.read(elsewhere)
-    assert_includes File.read(File.join(merged_dir, 'README.md')), 'base_model'
+      assert_match(/holds a link/, assert_raises(RPEFT::ConfigurationError) { new_adapter.merge(output_dir: merged_dir) }.message)
+      assert_equal 'keep me', File.read(elsewhere)
+    end
   end
 
   def test_merge_writes_the_license_it_is_given

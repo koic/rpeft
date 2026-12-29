@@ -6,6 +6,10 @@
 
 - `RPEFT::Ollama.evaluate` and `rpeft evaluate --ollama` score a model as Ollama runs it, merged and quantized, on the dataset its adapter is evaluated on
 
+### Fixed
+
+- Training or merging into a directory that holds a link is refused, as it changed the file the link leads to
+
 ## 0.18.1 (2026-12-29)
 
 A model registered with Ollama no longer answers the same question differently from one time to the next. One registered before has to be registered again for that.

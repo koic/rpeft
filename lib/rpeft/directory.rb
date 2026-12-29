@@ -50,13 +50,25 @@ module RPEFT
                                   'or ones it previously wrote; remove it or pick another path)'
       end
 
+      refuse_links(dir) if File.exist?(dir)
+
       FileUtils.mkdir_p(dir)
       dir
     end
 
+    # Raises when dir has something in it that leads elsewhere, so that writing into dir would change another file. A symbolic
+    # link is refused wherever it points, as a file may yet be made there.
+    def refuse_links(dir)
+      Find.find(canonical(dir)) do |path|
+        stat = File.lstat(path)
+        next unless stat.symlink? || (stat.file? && stat.nlink > 1)
+
+        raise ConfigurationError, "output_dir holds a link, through which another file would be changed: #{path}"
+      end
+    end
+
     # Raises when writing into dest could change source: when one holds the other, links in source included, or when dest
-    # has something in it that leads elsewhere. A symbolic link is refused wherever it points, as a file may yet be made
-    # there, and so is any file with another name, whether or not that is in source.
+    # has a link in it, whether or not that leads into source.
     def refuse_overlap(source, dest)
       dest = canonical(dest)
       # The files of source may be links, as in a download of the Hub's client. A link to a directory could hold further
@@ -70,14 +82,8 @@ module RPEFT
 
         raise ConfigurationError, "output_dir #{dest} overlaps #{path}, part of the adapter trained further, which is kept; pick another path"
       end
-      return unless File.directory?(dest)
 
-      Find.find(dest) do |path|
-        stat = File.lstat(path)
-        next unless stat.symlink? || (stat.file? && stat.nlink > 1)
-
-        raise ConfigurationError, "output_dir holds a link, through which training could change another file: #{path}"
-      end
+      refuse_links(dest) if File.directory?(dest)
     end
 
     # Yields a temporary directory in parent and removes it, as Dir.mktmpdir does, but what ended the block, Ctrl-C
