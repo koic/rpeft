@@ -6,6 +6,8 @@ module RPEFT
   module Ollama
     # The answers of a model as Ollama runs it to the examples of a dataset, each scored. Returned by Ollama.evaluate.
     class Evaluation
+      include RPEFT::Evaluation::Comparing
+
       # An example: its number out of the total, the question as Ollama was asked it, a String or the messages of a chat,
       # the answer expected, and the one given, an RPEFT::Evaluation::Answer.
       Example = Struct.new(:number, :total, :prompt, :expected, :answer, keyword_init: true) do
@@ -21,8 +23,9 @@ module RPEFT
       # The temperature the model is registered with, or nil where that is left to Ollama.
       attr_reader :temperature
 
-      def initialize(examples:, temperature:)
+      def initialize(examples:, temperature:, scorer: RPEFT::Evaluation::EXACT_MATCH)
         @examples = examples.freeze
+        @scorer = scorer
         @temperature = temperature
       end
 
@@ -39,6 +42,12 @@ module RPEFT
       # most likely one. The score may then differ from one evaluation to the next.
       def sampled?
         temperature.nil? || !temperature.zero?
+      end
+
+      private
+
+      def side
+        :answer
       end
 
       # @api private
@@ -70,7 +79,7 @@ module RPEFT
               Example.new(number: index + 1, total: records.size, **answer(record, question, index + 1)).tap { |example| on_example&.call(example) }
             }
 
-            Evaluation.new(examples: examples, temperature: temperature(model['parameters']))
+            Evaluation.new(examples: examples, temperature: temperature(model['parameters']), scorer: @scorer)
           end
         end
 

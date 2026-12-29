@@ -1,9 +1,14 @@
 # frozen_string_literal: true
 
+require_relative 'evaluation/comparison'
+require_relative 'evaluation/saved'
+
 module RPEFT
   # The answers of an adapter, and of its base model, to the same evaluation examples, each scored.
   # Returned by LoRA::Adapter#evaluate.
   class Evaluation
+    include Comparing
+
     # An answer: its text, whether the scorer passed it, the tokens it took, and whether max_new_tokens cut it off
     # before the model stopped.
     Answer = Struct.new(:text, :passed, :new_tokens, :cut_off, keyword_init: true) do
@@ -33,8 +38,9 @@ module RPEFT
     # quantization is how the base model was loaded, for the baseline as for the adapter: nil, or :nf4 for 4-bit.
     attr_reader :examples, :quantization
 
-    def initialize(examples:, quantization: nil)
+    def initialize(examples:, quantization: nil, scorer: EXACT_MATCH)
       @examples = examples.freeze
+      @scorer = scorer
       @quantization = quantization
     end
 
@@ -144,6 +150,10 @@ module RPEFT
     end
 
     private
+
+    def side
+      :fine_tuned
+    end
 
     def score
       examples.count { |example| yield(example).passed? }.fdiv(examples.size)

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `compare` of an evaluation, of an adapter or of a model in Ollama, tells which questions are answered rightly now and were not in an earlier one, and the other way round. `save` keeps an evaluation for that
+- `rpeft evaluate --against` compares with a file that `--output` wrote, and `--fail-if-worse` exits with 3 if the score fell
+
+### Fixed
+
+- A newline or a tab in the path given to `rpeft evaluate --output` is shown escaped rather than as it is
+
 ## 0.19.0 (2026-12-30)
 
 What an application gets from Ollama can now be checked before it is put to use: how much of the quality of an adapter is left once it is shipped.

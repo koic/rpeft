@@ -99,6 +99,12 @@ class TestOllamaEvaluation < RPEFTTest
     assert_match(/scorer must respond to call/, assert_raises(RPEFT::ConfigurationError) { evaluate(INSTRUCTIONS, scorer: 1) }.message)
   end
 
+  def test_compares_by_the_scorer_it_was_made_with
+    evaluation = evaluate(INSTRUCTIONS, answers: %w(YES 3), scorer: ->(expected, actual) { expected.casecmp?(actual) })
+
+    assert_in_delta 1.0, evaluation.compare(evaluation.save(File.join(@workdir, 'earlier.jsonl'))).earlier_score
+  end
+
   def test_yields_each_example_as_it_is_done
     seen = []
     evaluation = evaluate(INSTRUCTIONS, answers: %w(yes 3)) { |example| seen << [example, @server.questions.size] }

@@ -236,7 +236,7 @@ module RPEFT
             on_example&.call(example)
           end
 
-          Evaluation.new(examples: examples, quantization: base_quantization)
+          Evaluation.new(examples: examples, quantization: base_quantization, scorer: scorer)
         ensure
           evaluation_dataset.discard unless evaluation_dataset.equal?(dataset)
         end

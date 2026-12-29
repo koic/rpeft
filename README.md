@@ -381,6 +381,8 @@ end
 adapter.evaluate('test.jsonl', scorer: same_data)
 ```
 
+[Comparing with an earlier evaluation](#comparing-with-an-earlier-evaluation) tells what an adapter got better and worse at than the one before it.
+
 `evaluation.examples` holds each example's `expected` answer, its `prompt` as the model saw it, and the `fine_tuned` and `baseline` answers, each with `text`, `passed?`,
 `new_tokens`, and `cut_off?`, which tells an answer that `max_new_tokens:` (256 by default) ended from one the model finished.
 A block is called with each example as it is done; an exception raised in it, or Ctrl-C, ends the evaluation at the next example. `limit:` evaluates the first examples alone.
@@ -390,6 +392,33 @@ Decoding is the one `#generate` uses, without sampling, which makes the scores r
 so the baseline is usually the slower half. An adapter trained in 4-bit is evaluated in 4-bit, base model included (`evaluation.quantization`); one made with plain PEFT records no such setting
 and loads its base model unquantized. An adapter that changes the base model itself, by training biases, through an initialization such as PiSSA, by replicating layers, or by saving base weights such as resized embeddings,
 is refused, since disabling it does not give the base model back.
+
+### Comparing with an earlier evaluation
+
+An adapter that is trained again answers some questions rightly that the one before it did not, and usually the other way round too, which the score alone does not show.
+Keep the evaluation of the adapter in use, and compare that of the next one with it:
+
+```ruby
+adapter.evaluate('test.jsonl').save('support-v1.jsonl')
+
+# After training the next one
+comparison = next_adapter.evaluate('test.jsonl').compare('support-v1.jsonl')
+comparison.fixed.size  # => 12
+comparison.broken.size # => 4
+
+comparison.broken.each do |change|
+  puts change.example.prompt, change.before.text, change.after.text
+end
+```
+
+`comparison.score` and `comparison.earlier_score` are the scores on the questions both evaluations hold, and `comparison.worse?` tells that the score fell. A fall by a few questions may be chance,
+the more so the smaller the dataset.
+
+Questions are matched by their prompt, so the dataset may grow or change its order in between; `comparison.added` and `comparison.removed` count those that only one evaluation holds.
+The earlier answers are scored again, against the answers expected now and by the `scorer:` of the later evaluation, so correcting either does not look like a change of the adapter.
+
+`save` writes the examples and answers to a new file that only its owner can read. As it repeats the dataset, keep it where the dataset may be kept.
+Evaluations of [a model in Ollama](#evaluating-a-model-in-ollama) are compared the same way, such as those of two quantizations, but not with those of an adapter, whose questions are recorded in another form.
 
 ### Training options
 
@@ -986,6 +1015,22 @@ Answers saved to /path/to/answers.jsonl
 
 `--output` writes every example and both answers as JSONL to a file it creates, readable by its owner alone, so the answers can be read through after a run.
 It refuses a path already taken, and keeps the examples done when the evaluation is interrupted. `--model`, `--max-new-tokens`, `--limit`, and `--device` work as in `#evaluate`.
+
+`--against` [compares](#comparing-with-an-earlier-evaluation) with an earlier evaluation, a file that `--output` wrote:
+
+```console
+$ rpeft evaluate \
+    --adapter support-v2 \
+    --dataset test.jsonl \
+    --against support-v1.jsonl
+Base model: 1/200 (1%), 180 cut off by --max-new-tokens
+Adapter:    178/200 (89%)
+Earlier:    170/200 (85%)
+12 fixed, 4 broken
+Broken: 17, 58, 102, 140
+```
+
+The numbers are those of the examples in the dataset, blank lines aside, and of the lines `--output` writes. With `--fail-if-worse`, the command exits with 3 if the score fell, so that a CI job fails and can tell it from an error, which exits with 1.
 
 With `--ollama` in place of `--adapter`, it scores a model [as Ollama runs it](#evaluating-a-model-in-ollama), on the server `OLLAMA_HOST` names or this machine:
 

@@ -145,6 +145,103 @@ class TestCLIEvaluate < RPEFTTest
     assert_equal "rpeft: example 1: \\x1B[2Jbad\n", err
   end
 
+  def test_compares_with_an_earlier_evaluation
+    earlier = File.join(@workdir, 'earlier.jsonl')
+    later = File.join(@workdir, 'later.jsonl')
+    evaluate('--output', earlier)
+    answer(%w(yes yes), %w(two no))
+    status, out, = evaluate('--against', earlier, '--output', later)
+
+    assert_equal 0, status
+    assert_equal <<~OUT, out.lines.last(4).join
+      Earlier:    2/2 (100%)
+      0 fixed, 1 broken
+      Broken: 2
+      Answers saved to #{later}
+    OUT
+
+    _status, out, = evaluate('--against', later, '--fail-if-worse')
+
+    assert_equal "Earlier:    1/2 (50%)\n0 fixed, 0 broken\n", out.lines.last(2).join
+  end
+
+  def test_fails_if_worse_once_everything_is_told
+    earlier = File.join(@workdir, 'earlier.jsonl')
+    later = File.join(@workdir, 'later.jsonl')
+    answer(*Array.new(1000) { %w(yes yes) })
+    evaluate('--output', earlier)
+    answer(*Array.new(975) { %w(yes yes) }, *Array.new(25) { %w(yes no) })
+    status, out, err = evaluate('--against', earlier, '--fail-if-worse', '--output', later)
+
+    assert_equal 3, status
+    assert_includes out, "Broken: #{(976..995).to_a.join(', ')} and 5 more\nAnswers saved to #{later}\n"
+    assert_equal "rpeft: the score fell from 1000/1000 to 975/1000\n", err.lines.last
+    assert_equal 1000, File.foreach(later).count
+
+    status, _out, err = evaluate('--against', later, '--fail-if-worse')
+
+    assert_equal 0, status, err
+  end
+
+  def test_leaves_out_the_questions_that_only_one_evaluation_holds
+    earlier = File.join(@workdir, 'earlier.jsonl')
+    answer(%w(yes no), %w(two two), %w(gone gone))
+    evaluate('--output', earlier)
+    File.write(earlier, File.read(earlier).sub('prompt 3', 'another prompt'))
+    answer(%w(yes yes), %w(two two), %w(new no), %w(newer no))
+    status, out, = evaluate('--against', earlier, '--fail-if-worse')
+
+    assert_equal 0, status
+    assert_includes out, "Earlier:    1/2 (50%), now 2/2 (100%) on the same questions; 2 new and 1 gone are left out\n1 fixed, 0 broken\n"
+  end
+
+  def test_refuses_a_wrong_earlier_evaluation_before_evaluating
+    earlier = File.join(@workdir, "a\nEarlier:\t\e[2J.jsonl")
+    shown = "#{@workdir}/a\\nEarlier:\\t\\e[2J.jsonl"
+    status, _out, err = evaluate('--against', earlier, '--fail-if-worse')
+
+    assert_equal 1, status
+    assert_equal 1, err.lines.size, err
+    assert_includes err, shown
+
+    File.write(earlier, "{}\n")
+    status, _out, err = evaluate('--against', earlier)
+
+    assert_equal [1, "rpeft: #{shown}, line 1: not an example of an evaluation, or not a whole one\n"], [status, err]
+
+    status, _out, err = evaluate('--fail-if-worse')
+
+    assert_equal 2, status
+    assert_includes err, '--fail-if-worse needs --against'
+    assert_empty @backend.calls
+  end
+
+  def test_shows_a_path_on_one_line
+    _status, out, = evaluate('--output', File.join(@workdir, "a\nAdapter:\t\e[2J"))
+
+    assert_equal "Answers saved to #{@workdir}/a\\nAdapter:\\t\\e[2J\n", out.lines.last
+
+    _status, _out, err = evaluate('--output', File.join(@workdir, "a\nAdapter:\t\e[2J"))
+
+    assert_equal "rpeft: output #{@workdir}/a\\nAdapter:\\t\\e[2J already exists; remove it or choose another path\n", err
+  end
+
+  def test_compares_two_evaluations_of_ollama
+    earlier = File.join(@workdir, 'earlier.jsonl')
+    evaluate_ollama('--output', earlier, answers: %w(yes two))
+    status, out, err = evaluate_ollama('--against', earlier, '--fail-if-worse', answers: %w(yes 2))
+
+    assert_equal 3, status
+    assert_equal "Ollama:     1/2 (50%)\nEarlier:    2/2 (100%)\n0 fixed, 1 broken\nBroken: 2\n", out
+    assert_includes err, 'the score fell from 2/2 to 1/2'
+
+    status, _out, err = evaluate('--against', earlier)
+
+    assert_equal 1, status
+    assert_includes err, 'cannot be compared'
+    assert_empty @backend.calls
+  end
+
   def test_scores_a_model_as_ollama_runs_it
     output = File.join(@workdir, 'answers.jsonl')
     status, out, err = evaluate_ollama('--max-new-tokens', '32', '--output', output, answers: ['yes', {'text' => 'one', 'done_reason' => 'length'}])
@@ -219,6 +316,12 @@ class TestCLIEvaluate < RPEFTTest
   end
 
   private
+
+  # What the adapter answers: each an answer expected and the one given.
+  def answer(*rows)
+    examples = rows.map { |expected, given| {'expected' => expected, 'fine_tuned' => given, 'baseline' => 'no'} }
+    RPEFT.backend = @backend = FakeBackend.new(responses: {evaluate_examples: examples})
+  end
 
   def evaluate_ollama(*options, **server)
     @server&.stop

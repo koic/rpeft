@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'json'
-
 module RPEFT
   module CLI
     # @api private
@@ -10,6 +8,9 @@ module RPEFT
       ADAPTER_OPTIONS = %i(model device).freeze
       PASSTHROUGH_OPTIONS = %i(max_new_tokens limit device).freeze
       DEVICES = %w(auto cuda mps cpu).freeze
+      BROKEN_SHOWN = 20
+      # Apart from 1, so that a script can tell an adapter that is worse from an evaluation that did not run.
+      WORSE = 3
 
       private
 
@@ -37,6 +38,12 @@ module RPEFT
           o.on('--device DEVICE', DEVICES, 'auto, cuda, mps, or cpu (default: auto)') do |v|
             options[:device] = v.to_sym
           end
+          o.on('--against FILE', 'Compare with an earlier evaluation, a file that --output wrote') do |v|
+            options[:against] = v
+          end
+          o.on('--fail-if-worse', 'Exit with 3 if fewer questions are answered rightly than in --against') do
+            options[:fail_if_worse] = true
+          end
           o.on('--output FILE', 'Write every example and its answers to this new file as JSONL') do |v|
             options[:output] = v
           end
@@ -48,6 +55,7 @@ module RPEFT
       end
 
       def usage_violation(options)
+        return '--fail-if-worse needs --against' if options[:fail_if_worse] && !options[:against]
         return unless options[:ollama]
         return '--ollama cannot be combined with --adapter' if options[:adapter]
 
@@ -56,20 +64,28 @@ module RPEFT
       end
 
       def execute(options)
-        output = options[:output] && output_path(options[:output])
+        # Both checked now so that a wrong path fails before the model loads. The file is created only once there is an
+        # answer to write, so a failure before that leaves none behind.
+        earlier = options[:against] && Evaluation::Saved.read(options[:against], options[:ollama] ? :answer : :fine_tuned)
+        output = options[:output] && Evaluation::Saved.new_path(options[:output])
         evaluate_options = PASSTHROUGH_OPTIONS.select { |key| options.key?(key) }.to_h { |key| [key, options[key]] }
         evaluation = evaluate(options, evaluate_options) { |example|
           if output
-            @file ||= create(output)
-            @file.puts JSON.generate(example.to_h)
+            @file ||= Evaluation::Saved.create(output)
+            @file.puts Evaluation::Saved.line(example)
             @file.flush
           end
           @err.puts "Evaluated #{example.number}/#{example.total}"
         }
 
         options[:ollama] ? report_ollama(evaluation, options) : report(evaluation, options)
-        @out.puts "Answers saved to #{printable(output)}" if output
-        0
+        comparison = evaluation.compare_answers(earlier) if earlier
+        report_comparison(comparison) if comparison
+        @out.puts "Answers saved to #{Evaluation::Saved.one_line(output)}" if output
+        return 0 unless options[:fail_if_worse] && comparison.worse?
+
+        @err.puts "rpeft: the score fell from #{comparison.earlier_passed}/#{comparison.size} to #{comparison.passed}/#{comparison.size}"
+        WORSE
       ensure
         @file&.close
       end
@@ -78,40 +94,6 @@ module RPEFT
         return Ollama.evaluate(options[:ollama], options[:dataset], **evaluate_options, &on_example) if options[:ollama]
 
         LoRA::Adapter.load(options[:adapter], base_model: options[:model]).evaluate(options[:dataset], **evaluate_options, &on_example)
-      end
-
-      # Checked now so that a path the file cannot be created at fails before the model loads; the file is created
-      # only once there is an answer to write, so a failure before that leaves none behind.
-      def output_path(value)
-        path = begin
-          File.expand_path(value)
-        rescue ArgumentError
-          raise ConfigurationError, "output #{value.inspect} cannot be expanded to a path"
-        end
-        raise ConfigurationError, "output directory #{File.dirname(path)} does not exist" unless File.directory?(File.dirname(path))
-        raise ConfigurationError, "output #{path} already exists; remove it or choose another path" if taken?(path)
-
-        path
-      end
-
-      # A link counts, even one to nothing, as creating the file would go where it leads.
-      def taken?(path)
-        File.lstat(path)
-        true
-      rescue Errno::ENOENT
-        false
-      rescue SystemCallError => e
-        raise ConfigurationError, "could not check output #{path}: #{e.message}"
-      end
-
-      # Exclusively and readable by the owner alone: the answers repeat the dataset, which may be private, and
-      # nothing already at the path, a link included, is followed or overwritten.
-      def create(path)
-        File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600)
-      rescue Errno::EEXIST
-        raise ConfigurationError, "output #{path} already exists; remove it or choose another path"
-      rescue SystemCallError => e
-        raise ConfigurationError, "could not create output #{path}: #{e.message}"
       end
 
       def report(evaluation, options)
@@ -129,11 +111,29 @@ module RPEFT
         @out.puts 'Register it again with RPEFT 0.18.1 or later to have the most likely ones.' unless evaluation.temperature
       end
 
+      def report_comparison(comparison)
+        line = "Earlier:    #{share(comparison.earlier_passed, comparison.size)}"
+        if comparison.added.positive? || comparison.removed.positive?
+          line += ", now #{share(comparison.passed, comparison.size)} on the same questions; #{comparison.added} new and #{comparison.removed} gone are left out"
+        end
+        @out.puts line
+        @out.puts "#{comparison.fixed.size} fixed, #{comparison.broken.size} broken"
+        return if comparison.broken.empty?
+
+        numbers = comparison.broken.map { |change| change.example.number }
+        more = numbers.size - BROKEN_SHOWN
+        @out.puts "Broken: #{numbers.first(BROKEN_SHOWN).join(', ')}#{" and #{more} more" if more.positive?}"
+      end
+
+      def share(passed, size)
+        "#{passed}/#{size} (#{(passed * 100.0 / size).round}%)"
+      end
+
       def report_answers(label, answers, options)
         limit_name = options.key?(:max_new_tokens) ? "--max-new-tokens #{options[:max_new_tokens]}" : '--max-new-tokens'
         passed = answers.count(&:passed?)
         cut_off = answers.count(&:cut_off?)
-        line = "#{"#{label}:".ljust(11)} #{passed}/#{answers.size} (#{(passed * 100.0 / answers.size).round}%)"
+        line = "#{"#{label}:".ljust(11)} #{share(passed, answers.size)}"
         line += ", #{cut_off} cut off by #{limit_name}" if cut_off.positive?
         @out.puts line
       end
