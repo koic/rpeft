@@ -241,6 +241,40 @@ class TestOllamaEvaluation < RPEFTTest
     assert_raises(RPEFT::GenerationError) { evaluate(MESSAGES, show: CHAT, answers: [[200, {'message' => 'a'}]]) }
   end
 
+  def test_reads_no_answer_without_an_end
+    stub_const(RPEFT::Ollama::Client, :MAX_ANSWER_BYTES, 1024 * 1024) do
+      error = assert_raises(RPEFT::GenerationError) { evaluate(INSTRUCTIONS, answers: ['yes', [200, 'x' * (3 * 1024 * 1024)]]) }
+
+      assert_match(/answered with more than 1 MB/, error.message)
+      assert_equal 2, evaluate(INSTRUCTIONS, answers: ['yes', 'x' * (900 * 1024)]).size
+    end
+  end
+
+  # net/http reads the end of a chunk even as it is left, which a server that stops there never sends.
+  def test_waits_for_nothing_after_an_answer_without_an_end
+    server = TCPServer.new('127.0.0.1', 0)
+    thread = Thread.new do
+      socket = server.accept
+      receive(socket)
+      socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n#{(2 * 1024 * 1024).to_s(16)}\r\n")
+      socket.write('x' * (2 * 1024 * 1024))
+      sleep
+    rescue Errno::EPIPE, Errno::ECONNRESET
+      nil
+    ensure
+      socket&.close
+    end
+
+    stub_const(RPEFT::Ollama::Client, :MAX_ANSWER_BYTES, 1024 * 1024) do
+      error = Timeout.timeout(10) { assert_raises(RPEFT::GenerationError) { RPEFT::Ollama.evaluate('support', INSTRUCTIONS, host: "127.0.0.1:#{server.addr[1]}") } }
+
+      assert_match(/answered with more than 1 MB/, error.message)
+    end
+  ensure
+    thread&.kill&.join
+    server&.close
+  end
+
   def test_names_a_server_that_is_not_there
     port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
     error = assert_raises(RPEFT::DependencyError) { RPEFT::Ollama.evaluate('support', INSTRUCTIONS, host: "127.0.0.1:#{port}") }
@@ -342,6 +376,15 @@ class TestOllamaEvaluation < RPEFTTest
   end
 
   private
+
+  def stub_const(owner, name, value)
+    former = owner.send(:remove_const, name)
+    owner.const_set(name, value)
+    yield
+  ensure
+    owner.send(:remove_const, name)
+    owner.const_set(name, former)
+  end
 
   def evaluate(dataset, name: 'support', show: {'template' => '{{ .Prompt }}', 'parameters' => 'temperature 0'}, answers: [], **options, &block)
     @server&.stop

@@ -54,7 +54,11 @@ class OllamaServer
         body = JSON.generate(body) unless body.is_a?(String)
         socket.write("HTTP/1.1 #{status} Status\r\nContent-Length: #{body.bytesize}\r\n#{headers}\r\n#{body}")
       end
-      socket.close
+    rescue Errno::EPIPE, Errno::ECONNRESET
+      # The client left in the middle of an answer.
+      nil
+    ensure
+      socket&.close
       @left << true
     end
   end

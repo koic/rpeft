@@ -12,6 +12,10 @@ module RPEFT
       DEFAULT_HOST = '127.0.0.1'
       DEFAULT_PORT = 11_434
       OPEN_TIMEOUT = 10
+      # Far more than the longest answer, or what /api/show tells of a model.
+      MAX_ANSWER_BYTES = 64 * 1024 * 1024
+      # Asked for as it is: the limit would otherwise be on what is sent rather than on what it unpacks to.
+      HEADERS = {'Content-Type' => 'application/json', 'Accept-Encoding' => 'identity'}.freeze
       # What a server is told to listen on is no address to ask.
       ANY_ADDRESS = {'0.0.0.0' => '127.0.0.1', '[::]' => '[::1]'}.freeze
 
@@ -94,13 +98,29 @@ module RPEFT
 
       # The JSON object the server answers with; Refused for another status than 200.
       def post(path, body)
-        response = @http.post("#{@address.path}#{path}", JSON.generate(body), 'Content-Type' => 'application/json')
-        answer = parse(response.body)
+        request = Net::HTTP::Post.new("#{@address.path}#{path}", HEADERS)
+        request.body = JSON.generate(body)
+        content = +''
+        too_long = false
+        response = @http.request(request) { |given|
+          given.read_body do |part|
+            content << part
+            next unless content.bytesize > MAX_ANSWER_BYTES
+
+            too_long = true
+            # First, as net/http would otherwise wait for the rest of this part before it lets go.
+            @http.finish
+            raise IOError
+          end
+        }
+        answer = parse(content)
         raise Refused.new(response.code.to_i, error(answer) || "HTTP status #{response.code}") unless response.code == '200'
         raise GenerationError, "the server at #{@address} did not answer as Ollama does" unless answer
 
         answer
       rescue SystemCallError, IOError, Net::ProtocolError, Net::HTTPBadResponse, OpenSSL::SSL::SSLError => e
+        raise GenerationError, "the server at #{@address} answered with more than #{MAX_ANSWER_BYTES / 1024 / 1024} MB" if too_long
+
         raise GenerationError, "the connection to Ollama at #{@address} failed: #{e.message}"
       end
 
@@ -113,7 +133,7 @@ module RPEFT
       end
 
       def parse(body)
-        answer = JSON.parse(body.to_s.dup.force_encoding(Encoding::UTF_8))
+        answer = JSON.parse(body.force_encoding(Encoding::UTF_8))
 
         answer if answer.is_a?(Hash)
       rescue JSON::ParserError
