@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.19.0 (2026-12-30)
+
+What an application gets from Ollama can now be checked before it is put to use: how much of the quality of an adapter is left once it is shipped.
 
 ### Added
 
