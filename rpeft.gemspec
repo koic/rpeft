@@ -8,10 +8,10 @@ Gem::Specification.new do |spec|
   spec.authors = ['Koichi ITO']
   spec.email = ['koic.ito@gmail.com']
 
-  spec.summary = 'LoRA fine-tuning for LLMs from Ruby.'
-  spec.description = 'A Ruby interface for LoRA fine-tuning of large language models. ' \
-                     'It drives PyTorch, Hugging Face Transformers, and PEFT through PyCall, ' \
-                     'modeling the train, adapter, and merge lifecycle with a Ruby API and CLI.'
+  spec.summary = 'A Ruby toolkit for fine-tuning large language models with LoRA.'
+  spec.description = 'A Ruby toolkit for fine-tuning large language models with LoRA: check a dataset, train an adapter, evaluate it, and ship it. ' \
+                     'Each step is a Ruby method and a command, with no Python to write. ' \
+                     'PyTorch, Hugging Face Transformers, PEFT, Datasets, and Accelerate do the heavy lifting through PyCall.'
   spec.homepage = 'https://github.com/koic/rpeft'
   spec.license = 'MIT'
   spec.required_ruby_version = '>= 3.0.0'

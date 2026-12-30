@@ -3,8 +3,8 @@
 [![Gem Version](https://badge.fury.io/rb/rpeft.svg)](https://badge.fury.io/rb/rpeft)
 [![CI](https://github.com/koic/rpeft/actions/workflows/main.yml/badge.svg)](https://github.com/koic/rpeft/actions/workflows/main.yml)
 
-RPEFT brings LoRA fine-tuning of large language models to Ruby. It provides an API and CLI that model the LoRA lifecycle,
-while the heavy lifting is done by the Python ecosystem (PyTorch, Hugging Face Transformers, PEFT, Datasets, Accelerate) through PyCall.
+RPEFT is a Ruby toolkit for fine-tuning large language models with LoRA: check a dataset, train an adapter, evaluate it, and ship it.
+Each step is a Ruby method and a command, with no Python to write. PyTorch, Hugging Face Transformers, PEFT, Datasets, and Accelerate do the heavy lifting through PyCall.
 It is an independent project, not affiliated with Hugging Face.
 
 ## Features
