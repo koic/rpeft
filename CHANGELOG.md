@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 (2026-12-31)
+
+An adapter that is to replace another can now be compared with it question by question, since one with the same score may answer others wrongly.
 
 ### Added
 
