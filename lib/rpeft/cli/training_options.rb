@@ -7,6 +7,8 @@ module RPEFT
     # What `rpeft lora train` and `rpeft lora search` share: the data, and how a run trains.
     module TrainingOptions
       DEVICES = %w(auto cuda mps cpu).freeze
+      # nil in Ruby.
+      PEFT_DEFAULTS = 'peft-defaults'
 
       private
 
@@ -29,8 +31,8 @@ module RPEFT
         tunable_option(parser, options, :rank, 'N', Integer, 'LoRA rank r (default: 8)')
         tunable_option(parser, options, :alpha, 'N', Float, 'LoRA scaling factor alpha (default: 16)')
         tunable_option(parser, options, :dropout, 'F', Float, 'LoRA dropout (default: 0.05)')
-        parser.on('--target-modules LIST', Array, 'Comma-separated module names, or all-linear for every linear layer (default: auto-detect)') do |v|
-          options[:target_modules] = v.size == 1 ? all_linear(v.first) || v : v
+        parser.on('--target-modules LIST', Array, 'all-linear for every linear layer (default), peft-defaults for the few PEFT names, or comma-separated module names') do |v|
+          options[:target_modules] = target_modules(v)
         end
         tunable_option(parser, options, :epochs, 'N', Integer, 'Training epochs (default: 3)')
         parser.on('--batch-size N', Integer, 'Batch size (default: 4)') do |v|
@@ -67,8 +69,11 @@ module RPEFT
         end
       end
 
-      def all_linear(name)
-        name if name.casecmp(LoRA::ALL_LINEAR)&.zero?
+      def target_modules(names)
+        return names if names.none? { |name| name.casecmp(PEFT_DEFAULTS)&.zero? } && !(names.size == 1 && names.first.casecmp(LoRA::ALL_LINEAR)&.zero?)
+        raise OptionParser::InvalidArgument, "#{names.join(',')} (#{PEFT_DEFAULTS} goes alone)" if names.size > 1
+
+        names.first.casecmp(LoRA::ALL_LINEAR)&.zero? ? LoRA::ALL_LINEAR : nil
       end
 
       def best_epoch(training)

@@ -211,6 +211,11 @@ class FakeBackend
     @calls << [name, argument]
   end
 
+  # As PEFT resolves them for a model such as Llama.
+  def layers(target_modules)
+    target_modules == 'all-linear' ? %w(down_proj gate_proj k_proj o_proj q_proj up_proj v_proj) : target_modules || %w(q_proj v_proj)
+  end
+
   def effective_config(config)
     effective = config.dup
     lora = (config['lora'] || {}).dup
@@ -218,7 +223,7 @@ class FakeBackend
       source = JSON.parse(File.read(File.join(config['adapter_path'], 'adapter_config.json')))
       lora = {'r' => source['r'], 'alpha' => source['lora_alpha'], 'dropout' => source['lora_dropout'], 'target_modules' => source['target_modules']}
     end
-    lora['target_modules'] ||= %w(q_proj v_proj)
+    lora['target_modules'] = layers(lora['target_modules'])
     effective['lora'] = lora
     effective
   end

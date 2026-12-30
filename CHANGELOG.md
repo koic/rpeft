@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `RPEFT::LoRA.train` and `search` (`rpeft lora train`, `rpeft lora search`) train every linear layer by default, rather than the few PEFT names for the architecture, which learned less in every comparison we made. An adapter is larger, 18 MB instead of 2 MB for a 0.5B model, and training takes more memory and time. `target_modules: nil` (`--target-modules peft-defaults`) gives the former default. A run begun before is resumed with it
+
+### Fixed
+
+- Resuming a run with other `target_modules:` than it began with is refused, with what to give instead. It failed with a message about the optimizer, or, for as many modules of other names, went on without the weights learned so far for those
+
 ## 0.20.0 (2026-12-31)
 
 An adapter that is to replace another can now be compared with it question by question, since one with the same score may answer others wrongly.

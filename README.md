@@ -171,11 +171,11 @@ Before:
 1. Initialize a variable to store the minimum value, let's call it `min_value`.
 ...
 After:
- [1, 2, 3, 4, 5].min
-# => 1
+ [3, 7, 2].min
+# => 2
 ```
 
-With these settings, training updates about 540 thousand of the model's 494 million parameters (0.11%).
+With these settings, training adds about 4.4 million parameters to the model's 494 million (0.9%), and leaves those as they are.
 
 `RPEFT::LoRA.train` returns a `RPEFT::LoRA::Adapter` that knows its `path`, `base_model`, `rank`, `alpha`, `dropout`, `target_modules`, and training `metadata`.
 `adapter.merge` returns a `RPEFT::Model` with `path` and `base_model`. `save` moves the artifact to the given path; a destination produced by a previous `save` is replaced,
@@ -209,8 +209,8 @@ The adapter is evaluated after every epoch on the examples held out. Their valid
 The adapter returned is that of epoch 10, not of the last one. A patience of 2 or 3 is a good start, as a single worse epoch may be chance.
 
 The lowest loss does not always mean the most right answers. Where a question has one right answer, such as a category or JSON, the answers can go on improving for epochs after the loss was at its lowest.
-We trained `Qwen/Qwen2.5-Coder-0.5B` on 100 and 1,000 examples of two such tasks. In 8 of 10 runs, the adapter after 12 epochs answered more of 300 test questions rightly than the one chosen with a patience of 2.
-For such a task, start with 10 epochs without a patience for up to about a thousand examples, then try more and fewer and compare the adapters with [`#evaluate`](#evaluation). With 10,000 examples, the default of 3 did well.
+We trained `Qwen/Qwen2.5-Coder-0.5B` on 100 and 1,000 examples of two such tasks, with `target_modules: nil`. In 8 of 10 runs, the adapter after 12 epochs answered more of 300 test questions rightly than the one chosen with a patience of 2.
+For such a task, start without a patience, with 10 epochs for about a hundred examples and the default of 3 for a thousand or more, then try more and compare the adapters with [`#evaluate`](#evaluation). With a thousand, 8 epochs got a few more answers right than 3.
 
 - `eval_dataset:` takes a dataset of your own instead of `eval_split:`. Prefer it when the examples to evaluate on should be picked by hand or scored with [`#evaluate`](#evaluation) afterwards,
   or when near-duplicates, such as rephrased questions, must not end up on both sides
@@ -422,37 +422,47 @@ Evaluations of [a model in Ollama](#evaluating-a-model-in-ollama) are compared t
 
 ### Training options
 
-| Option                         | Default | Meaning                                                                                                |
-| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------ |
-| `rank:`                        | `8`     | LoRA rank $r$, the rank of the low-rank update $BA$                                                    |
-| `alpha:`                       | `16`    | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                                    |
-| `dropout:`                     | `0.05`  | LoRA dropout (`lora_dropout` in PEFT)                                                                  |
-| `target_modules:`              | `nil`   | Modules to adapt: names, or `'all-linear'`. `nil` uses PEFT's per-architecture defaults                |
-| `epochs:`                      | `3`     | Training epochs. Up to about a thousand examples need [about 10](#stopping-at-the-best-epoch)          |
-| `batch_size:`                  | `4`     | Per-device batch size                                                                                  |
-| `gradient_accumulation_steps:` | `1`     | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
-| `gradient_checkpointing:`      | `nil`   | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
-| `learning_rate:`               | `2e-4`  | Learning rate                                                                                          |
-| `seed:`                        | `42`    | Random seed of the run (see [Repeating a run](#repeating-a-run))                                       |
-| `max_length:`                  | `512`   | Max token length per example                                                                           |
-| `train_on_prompt:`             | `false` | Compute the loss on prompts too, not only on answers (instruction and chat formats)                    |
-| `quantization:`                | `nil`   | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))                     |
-| `eval_dataset:`                | `nil`   | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation                       |
-| `eval_split:`                  | `nil`   | Hold this share of `dataset:` out for evaluation instead, such as `0.1`                                |
-| `early_stopping_patience:`     | `nil`   | Stop after this many epochs without a lower validation loss, and keep the best epoch                   |
-| `checkpoints:`                 | `false` | Checkpoint every epoch so an interrupted run can resume; removed once training ends                    |
-| `resume:`                      | `false` | Resume from the last checkpoint in `output_dir`, given explicitly, with the same options               |
-| `output_dir:`                  | `nil`   | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one                 |
-| `device:`                      | `:auto` | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                                    |
+| Option                         | Default        | Meaning                                                                                                |
+| ------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------ |
+| `rank:`                        | `8`            | LoRA rank $r$, the rank of the low-rank update $BA$                                                    |
+| `alpha:`                       | `16`           | LoRA scaling factor $\alpha$ (`lora_alpha` in PEFT)                                                    |
+| `dropout:`                     | `0.05`         | LoRA dropout (`lora_dropout` in PEFT)                                                                  |
+| `target_modules:`              | `'all-linear'` | Modules to adapt: every linear layer, names, or `nil` for the few that PEFT names for the architecture |
+| `epochs:`                      | `3`            | Training epochs. About a hundred examples need [about 10](#stopping-at-the-best-epoch)                 |
+| `batch_size:`                  | `4`            | Per-device batch size                                                                                  |
+| `gradient_accumulation_steps:` | `1`            | Batches to accumulate before each update (see [Training with less memory](#training-with-less-memory)) |
+| `gradient_checkpointing:`      | `nil`          | Recompute activations to save memory; `nil` keeps it as loaded, on for 4-bit                           |
+| `learning_rate:`               | `2e-4`         | Learning rate                                                                                          |
+| `seed:`                        | `42`           | Random seed of the run (see [Repeating a run](#repeating-a-run))                                       |
+| `max_length:`                  | `512`          | Max token length per example                                                                           |
+| `train_on_prompt:`             | `false`        | Compute the loss on prompts too, not only on answers (instruction and chat formats)                    |
+| `quantization:`                | `nil`          | `:nf4` loads the base model in 4-bit (see [Training in 4-bit](#training-in-4-bit))                     |
+| `eval_dataset:`                | `nil`          | Held-out dataset, in the same format as `dataset:`. Enables per-epoch evaluation                       |
+| `eval_split:`                  | `nil`          | Hold this share of `dataset:` out for evaluation instead, such as `0.1`                                |
+| `early_stopping_patience:`     | `nil`          | Stop after this many epochs without a lower validation loss, and keep the best epoch                   |
+| `checkpoints:`                 | `false`        | Checkpoint every epoch so an interrupted run can resume; removed once training ends                    |
+| `resume:`                      | `false`        | Resume from the last checkpoint in `output_dir`, given explicitly, with the same options               |
+| `output_dir:`                  | `nil`          | Adapter output directory: new, empty, or an earlier output. `nil` uses a temporary one                 |
+| `device:`                      | `:auto`        | `:auto`, `:cuda`, `:mps`, or `:cpu`                                                                    |
 
 `target_modules:` chooses where in the model LoRA is applied. Modules are the named parts a model is built of, such as `q_proj` and `v_proj`, the query and value projections
 of its attention layers; LoRA adds its trainable weights to the targeted ones and leaves the rest as they are. The name and its values are those of PEFT's `LoraConfig`.
 
-- `nil`, the default, takes the modules PEFT has for the model's architecture, usually the two above. Leave it at that unless one of the cases below applies.
-- `'all-linear'` targets every linear layer but the output layer. Use it for an architecture PEFT has no defaults for, such as Granite or OLMo 2, where `nil` raises,
-  or when the defaults do not learn the task well enough. It trains more parameters, 4.4 million instead of 540 thousand on `Qwen/Qwen2.5-Coder-0.5B`,
-  so a run takes longer and needs more memory, and the adapter is larger.
+- `'all-linear'`, the default, targets every linear layer but the output layer.
+- `nil` takes the modules PEFT has for the model's architecture, usually the two above. The adapter is then a fraction of the size, 2 MB instead of 18 MB for `Qwen/Qwen2.5-Coder-0.5B`, and training takes less memory and time, at the price of what it learns.
+  It was the default before RPEFT 0.21. For an architecture PEFT has no such modules for, such as Granite or OLMo 2, it raises an error.
 - An Array names the modules, such as `%w(q_proj v_proj)`, for a choice of your own.
+
+We trained both on two tasks, sorting bank messages into 77 kinds and turning requests into JSON, and asked 300 questions of each that the training had not seen. Every pair of runs went the same way:
+
+| Model, examples, epochs                        | Bank messages, `nil` | `'all-linear'` | Requests, `nil` | `'all-linear'` |
+| ---------------------------------------------- | -------------------- | -------------- | --------------- | -------------- |
+| `Qwen/Qwen2.5-Coder-0.5B`, 1,000, 3            | 47%                  | 80%            | 35%             | 58%            |
+| `Qwen/Qwen2.5-Coder-0.5B`, 100, 10             | 12%                  | 36%            | 13%             | 27%            |
+| `HuggingFaceTB/SmolLM2-135M`, 1,000, 3         | 11%                  | 57%            | 10%             | 33%            |
+| `TinyLlama/TinyLlama-1.1B-Chat-v1.0`, 1,000, 3 | 55%                  | 82%            | 40%             | 55%            |
+
+A mixture of experts, such as Mixtral, and an architecture such as Mamba need the names of some layers, as neither of the two can tell which to train; the error says so.
 
 ### Training an adapter further
 
@@ -471,7 +481,7 @@ $ rpeft lora train --adapter ./ruby-lora --dataset more.jsonl --epochs 1 --outpu
 
 - Trained on the new examples alone, an adapter can lose some of what the earlier ones taught, so mix some of those in. An [evaluation](#evaluation) of both adapters on
   the same examples shows whether it did.
-- `rank:`, `alpha:`, `dropout:`, `target_modules:`, and `quantization:` are the adapter's and cannot be given. The other options are those of `RPEFT::LoRA.train`,
+- `rank:`, `alpha:`, `dropout:`, `target_modules:`, and `quantization:` are the adapter's and cannot be given, so one trained on fewer layers, as by default before RPEFT 0.21, goes on with those. The other options are those of `RPEFT::LoRA.train`,
   with their defaults rather than the values of the earlier run. The learning rate starts anew, so a lower one than at first may do.
 - An adapter trained on chat messages goes on with messages, and one trained on text or instructions with either of those.
 - The adapter may come from plain PEFT, if it is LoRA of the kind RPEFT trains; one with DoRA, rsLoRA, trained biases, or `modules_to_save`, for example, is refused.
@@ -526,6 +536,7 @@ Memory runs short first while training, not while generating. Try these in order
 - `batch_size: 1, gradient_accumulation_steps: 4` trains on one example at a time and updates the weights once every 4, so an update still learns from 4 examples
 - `gradient_checkpointing: true` recomputes, in the backward pass, what the forward pass would otherwise keep, trading time for memory
 - a shorter `max_length:`, since memory grows with the length of the longest example in a batch
+- `target_modules: nil`, which trains [fewer layers](#training-options), and learns less for it
 - [`quantization: :nf4`](#training-in-4-bit), which also turns checkpointing on by itself
 
 `gradient_checkpointing:` left at `nil` keeps checkpointing as it is: on for a model loaded in 4-bit, and as the model's config has it otherwise, which is off but for a few models. `false` turns it off in either case.
@@ -541,12 +552,13 @@ with examples of 512 tokens, on an M4 Max, where RPEFT trains in float32:
 
 | `batch_size:` x `gradient_accumulation_steps:` | `gradient_checkpointing:` | Memory  | Time  |
 | ---------------------------------------------- | ------------------------- | ------- | ----- |
-| 4 x 1, the defaults                            | off, the default          | 12.8 GB | 25 s  |
-| 1 x 4                                          | off                       | 3.8 GB  | 25 s  |
-| 4 x 1                                          | `true`                    | 5.2 GB  | 31 s  |
-| 1 x 4                                          | `true`                    | 1.5 GB  | 32 s  |
+| 4 x 1, the defaults                            | off, the default          | 17.0 GB | 39 s  |
+| 1 x 4                                          | off                       | 5.8 GB  | 43 s  |
+| 4 x 1                                          | `true`                    | 6.1 GB  | 53 s  |
+| 1 x 4                                          | `true`                    | 2.4 GB  | 50 s  |
 
-Checkpointing took about a quarter more time here, for the recomputation, and accumulating next to none, though a GPU that gains from larger batches may slow down.
+With `target_modules: nil`, the first took 13.7 GB and 25 s, and the last 2.3 GB and 37 s. The memory is what PyTorch held, which includes some it keeps to use again.
+Checkpointing took up to a third more time here, for the recomputation, and accumulating little, though a GPU that gains from larger batches may slow down.
 Both depend on the model, the example length, and the device, so time some tens of updates of your own before a long run: the first few mostly measure the start.
 
 With either option, the evaluation after each epoch also runs `batch_size:` examples at a time, 8 at most, where it otherwise runs 8. That lowers the memory it takes as well,
@@ -559,11 +571,11 @@ counts once per batch accumulated. A step, as `RPEFT::LoRA::Progress` counts it,
 ### Training in 4-bit
 
 `quantization: :nf4` loads the base model in 4-bit NF4 through bitsandbytes and trains LoRA on top of it, as QLoRA does, so a larger model fits in less memory.
-On an NVIDIA T4, with 15 GB of GPU memory to use, `Qwen/Qwen2.5-Coder-7B` trained on the example dataset and answered through its adapter with at most 13 GB of GPU memory.
+On an NVIDIA T4, with 15 GB of GPU memory to use, `Qwen/Qwen2.5-Coder-7B` trained on the example dataset with `target_modules: nil` and answered through its adapter with at most 13 GB of GPU memory.
 It needs the `bitsandbytes` package (`pip install bitsandbytes`), which loads in 4-bit on CUDA, and in version 0.50 on MPS and CPU as well:
 
 ```ruby
-adapter = RPEFT::LoRA.train(model: 'Qwen/Qwen2.5-Coder-7B', dataset: 'ruby_answers.jsonl', quantization: :nf4)
+adapter = RPEFT::LoRA.train(model: 'Qwen/Qwen2.5-Coder-7B', dataset: 'ruby_answers.jsonl', quantization: :nf4, target_modules: nil)
 ```
 
 The adapter records the quantization, and `#generate` and `#chat` on it load the base model in 4-bit again.
@@ -700,7 +712,7 @@ flowchart LR
 
 ### Merging an adapter
 
-An adapter works without merging: `#generate`, `#chat`, and `#evaluate` apply it on top of its base model, and it is a few megabytes to keep or share.
+An adapter works without merging: `#generate`, `#chat`, and `#evaluate` apply it on top of its base model, and it is small to keep or share: 18 MB for a model of 1 GB, or 2 MB with [`target_modules: nil`](#training-options).
 Merge it when a model of its own is needed:
 
 ```ruby

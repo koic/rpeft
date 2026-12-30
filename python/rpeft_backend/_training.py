@@ -1,4 +1,5 @@
 import gc
+import json
 import os
 import shutil
 
@@ -92,6 +93,7 @@ def train_lora(config, on_progress=None):
                 trainer.add_callback(_seed.record(_seed.of(config)))
             resume = _resume_point(config)
             _seed.refuse_other(resume, _seed.of(config))
+            _refuse_other_layers(resume, model)
             metrics = trainer.train(resume_from_checkpoint=resume).metrics
             if progress is not None and progress.stopped:
                 # Nothing is saved: an adapter cut short is not the one that was asked for.
@@ -248,11 +250,21 @@ def _apply_lora(model, lora, token_rows=None):
     if lora.get("target_modules") is None and model_type not in TRANSFORMERS_MODELS_TO_LORA_TARGET_MODULES_MAPPING:
         raise BackendError(
             "training",
-            "PEFT has no default target modules for %s models; pass target_modules: 'all-linear' "
-            "(--target-modules all-linear in the CLI) to train every linear layer, or the names of those to train" % model_type,
+            "PEFT has no default target modules for %s models; leave target_modules: out to train every linear layer, "
+            "or give the names of those to train" % model_type,
         )
 
-    model = get_peft_model(model, _lora_config(lora, token_rows))
+    try:
+        model = get_peft_model(model, _lora_config(lora, token_rows))
+    except (ValueError, NotImplementedError) as error:
+        if lora.get("target_modules") not in (None, ALL_LINEAR):
+            raise
+        # Left to PEFT, so what stands in the way is not something that was asked for.
+        raise BackendError(
+            "training",
+            "PEFT cannot tell by itself which layers of %s models to train with these options: %s. Give target_modules: "
+            "(--target-modules in the CLI) the names of some, such as q_proj and v_proj" % (model_type, error),
+        ) from error
     model.print_trainable_parameters()
 
     target_modules = model.peft_config["default"].target_modules
@@ -346,6 +358,48 @@ def _resume_point(config):
     # A finished run removes its checkpoints, so there may be nothing to resume; train from the start then.
     trainer_dir = _trainer_dir(config["output_dir"])
     return get_last_checkpoint(trainer_dir) if os.path.isdir(trainer_dir) else None
+
+
+def _refuse_other_layers(checkpoint, model):
+    """Raises unless the checkpoint to resume, if any, holds the weights that this model trains.
+
+    The Trainer loads those whose names match and leaves the rest as they were drawn. It fails only later, for the number of
+    parameters its optimizer has, which may even be the same. The weights are compared rather than the configs, which name
+    the same layers in several ways.
+    """
+    weights = os.path.join(checkpoint, "adapter_model.safetensors") if checkpoint is not None else None
+    if weights is None or not os.path.isfile(weights):
+        return
+
+    from peft import get_peft_model_state_dict
+    from safetensors import safe_open
+
+    with safe_open(weights, framework="pt") as saved:
+        begun = {name: tuple(saved.get_slice(name).get_shape()) for name in saved.keys() if _trained(name)}
+    state = get_peft_model_state_dict(model, save_embedding_layers=False)
+    asked = {name: tuple(tensor.shape) for name, tensor in state.items() if _trained(name)}
+    # Of trained token rows, the weights have neither the names nor the numbers of the tokens.
+    if begun != asked or _token_indices(checkpoint) != _plain(model.peft_config["default"].trainable_token_indices):
+        raise BackendError(
+            "training",
+            "the checkpoint to resume trains other layers or tokens, or another rank, than this run would; resume with the target_modules: "
+            "and rank: it began with. Before RPEFT 0.21, a run that gave no target_modules: had what is now target_modules: nil "
+            "(--target-modules peft-defaults in the CLI)",
+        )
+
+
+def _token_indices(checkpoint):
+    with open(os.path.join(checkpoint, "adapter_config.json"), encoding="utf-8") as f:
+        return json.load(f).get("trainable_token_indices")
+
+
+def _plain(value):
+    """As it reads from a config that was saved."""
+    return json.loads(json.dumps(value))
+
+
+def _trained(name):
+    return "lora_" in name or "trainable_tokens" in name
 
 
 def _collator(tokenizer):

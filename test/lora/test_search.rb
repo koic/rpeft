@@ -202,6 +202,12 @@ class TestLoRASearch < RPEFTTest
     end
   end
 
+  def test_trains_the_layers_that_train_does
+    search({4 => 1.0, 8 => 2.0, 16 => 3.0})
+
+    assert_equal(%w(all-linear), payloads.map { |sent| sent['lora']['target_modules'] }.uniq)
+  end
+
   def test_without_an_output_directory_the_best_is_in_a_temporary_one
     adapter = search({4 => 1.0, 8 => 2.0, 16 => 3.0}, output_dir: nil).adapter
 

@@ -296,7 +296,7 @@ class TestLoRAIntegration < Minitest::Test
 
     error = assert_raises(RPEFT::TrainingError) { train.call(nil) }
 
-    assert_match(/PEFT has no default target modules for olmo2 models; pass target_modules: 'all-linear'/, error.message)
+    assert_match(/PEFT has no default target modules for olmo2 models; leave target_modules: out/, error.message)
     assert_instance_of String, train.call('all-linear').generate('Ruby is', max_new_tokens: 4, device: :cpu)
   end
 

@@ -165,6 +165,18 @@ class TestCLILoRATrain < RPEFTTest
     assert_equal 0, status
     assert_equal 'all-linear', @backend.calls.last.last.dig('lora', 'target_modules')
 
+    {[] => 'all-linear', %w(--target-modules ALL-LINEAR) => 'all-linear', %w(--target-modules peft-defaults) => nil, %w(--target-modules Peft-Defaults) => nil,
+     %w(--target-modules q_proj) => %w(q_proj), %w(--target-modules q_proj,v_proj) => %w(q_proj v_proj)}.each do |options, expected|
+      run_cli([*arguments, *options])
+
+      assert_equal [expected], [@backend.calls.last.last['lora'].fetch('target_modules')], options.inspect
+    end
+
+    status, _out, err = run_cli([*arguments, '--target-modules', 'q_proj,peft-defaults'])
+
+    assert_equal 2, status
+    assert_includes err, 'peft-defaults goes alone'
+
     status, _out, err = run_cli([*arguments, '--target-modules', 'all-linear,q_proj'])
 
     assert_equal 1, status

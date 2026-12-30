@@ -26,6 +26,12 @@ class TestLoRATrain < RPEFTTest
     assert_equal File.join(@workdir, 'adapter'), adapter.path
   end
 
+  def test_leaves_the_layers_to_peft_when_told
+    train(target_modules: nil)
+
+    assert_nil @backend.calls.last.last['lora'].fetch('target_modules')
+  end
+
   def test_sends_the_training_configuration_to_the_backend
     train
 
@@ -36,7 +42,7 @@ class TestLoRATrain < RPEFTTest
     assert_equal 8, config.dig('lora', 'r')
     assert_equal 16, config.dig('lora', 'alpha')
     assert_in_delta 0.05, config.dig('lora', 'dropout')
-    assert_nil config.dig('lora', 'target_modules')
+    assert_equal 'all-linear', config.dig('lora', 'target_modules')
     assert_equal 3, config['epochs']
     assert_equal 4, config['batch_size']
     assert_in_delta 2e-4, config['learning_rate']
@@ -63,7 +69,7 @@ class TestLoRATrain < RPEFTTest
   def test_records_the_resolved_target_modules_from_the_backend
     adapter = train
 
-    assert_equal %w(q_proj v_proj), adapter.target_modules
+    assert_equal %w(down_proj gate_proj k_proj o_proj q_proj up_proj v_proj), adapter.target_modules
   end
 
   def test_writes_rpeft_metadata_into_the_adapter_directory
@@ -75,7 +81,7 @@ class TestLoRATrain < RPEFTTest
     assert_equal 'lora_adapter', metadata['kind']
     assert_equal 'fake/model', metadata['base_model']
     assert_equal 8, metadata.dig('lora', 'rank')
-    assert_equal %w(q_proj v_proj), metadata.dig('lora', 'target_modules')
+    assert_equal %w(down_proj gate_proj k_proj o_proj q_proj up_proj v_proj), metadata.dig('lora', 'target_modules')
     assert_equal 2, metadata.dig('training', 'epochs')
     assert_in_delta 2.5, metadata.dig('training', 'train_loss')
     assert_equal 'cpu', metadata.dig('training', 'device')
@@ -92,7 +98,7 @@ class TestLoRATrain < RPEFTTest
       front_matter
     )
     assert_includes card, "A LoRA adapter for [fake/model](https://huggingface.co/fake/model), trained with [RPEFT](https://github.com/koic/rpeft) #{RPEFT::VERSION}."
-    assert_includes card, "| Method | LoRA |\n| Rank | 8 |\n| Alpha | 16 |\n| Dropout | 0.05 |\n| Target modules | `q_proj`, `v_proj` |\n| Epochs | 2 |"
+    assert_includes card, "| Method | LoRA |\n| Rank | 8 |\n| Alpha | 16 |\n| Dropout | 0.05 |\n| Target modules | `down_proj`, `gate_proj`, `k_proj`, `o_proj`, `q_proj`, `up_proj`, `v_proj` |\n| Epochs | 2 |"
     assert_includes card, "| Batch size | 1 |\n| Gradient accumulation steps | 4 |\n"
     assert_includes card, "| Dataset format | text |\n| Trained on the prompt | no |"
     assert_includes card, "# LoRA adapter for fake/model\n"

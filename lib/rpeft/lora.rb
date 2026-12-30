@@ -16,23 +16,23 @@ module RPEFT
   module LoRA
     POSITIVE_INTEGER_OPTIONS = %i(rank epochs batch_size gradient_accumulation_steps max_length).freeze
     POSITIVE_NUMBER_OPTIONS = %i(alpha learning_rate).freeze
+    # PEFT's shorthand for every linear layer but the output layer.
+    ALL_LINEAR = 'all-linear'
     # Those of train, for a trial of a search, which gives only some; see Search.
     DEFAULTS = {
-      rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false,
+      rank: 8, alpha: 16, dropout: 0.05, target_modules: ALL_LINEAR, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false,
       quantization: nil, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1,
       gradient_checkpointing: nil, seed: 42
     }.freeze
     private_constant :DEFAULTS
     # What NumPy takes, which Transformers seeds along with PyTorch.
     SEEDS = (0...(2**32))
-    # PEFT's shorthand for every linear layer but the output layer.
-    ALL_LINEAR = 'all-linear'
     # Kept for code written against 0.6.0, where the types were defined here.
     QUANTIZATIONS = Quantization::TYPES
 
     class << self
       # A block, if given, is called with a Progress for every logged training step and every evaluation.
-      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: nil, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
+      def train(model:, dataset:, eval_dataset: nil, rank: 8, alpha: 16, dropout: 0.05, target_modules: ALL_LINEAR, epochs: 3, batch_size: 4, learning_rate: 2e-4, max_length: 512, train_on_prompt: false, quantization: nil, output_dir: nil, device: :auto, checkpoints: false, resume: false, early_stopping_patience: nil, eval_split: nil, gradient_accumulation_steps: 1, gradient_checkpointing: nil, seed: 42, &on_progress)
         options = {
           rank: rank,
           alpha: alpha,
@@ -228,7 +228,7 @@ module RPEFT
         return if target_modules.nil? || target_modules == ALL_LINEAR
 
         if !target_modules.is_a?(Array) || target_modules.empty? || !target_modules.all?(String)
-          raise ConfigurationError, "target_modules must be nil (auto), 'all-linear', or a non-empty Array of Strings, got #{target_modules.inspect}"
+          raise ConfigurationError, "target_modules must be 'all-linear', nil (PEFT's defaults for the model), or a non-empty Array of Strings, got #{target_modules.inspect}"
         end
         return if target_modules.none? { |name| all_linear?(name) }
 
