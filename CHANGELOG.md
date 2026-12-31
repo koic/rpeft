@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 (2027-01-01)
+
+Training with the defaults now gives another, larger adapter, which answered more questions rightly in all of 22 comparisons on two tasks with three models. Give `target_modules: nil` where the memory only just sufficed, or to go on with a run begun before.
 
 ### Changed
 
