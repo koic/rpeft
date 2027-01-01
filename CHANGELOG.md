@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 (2027-01-02)
+
+An adapter in use can now be traced to the base model, the runs, and, if asked for, the data it comes from. The file name of the dataset was always recorded until now, so give `provenance: true` where something reads it from the metadata.
 
 ### Added
 
